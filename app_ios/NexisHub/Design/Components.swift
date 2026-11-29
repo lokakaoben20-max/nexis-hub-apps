@@ -91,6 +91,20 @@ struct ServiceTile: View {
     static let step: Duration = .milliseconds(3500)
 
     var body: some View {
+        if let name3D = Icones3D.name(forMainIcon: icons[0], size: size) {
+            // Test 3D : l'objet remplace le carré blanc, sans tour animé.
+            Image(name3D)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size * 1.2, height: size * 1.2)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            flatTile
+        }
+    }
+
+    private var flatTile: some View {
         RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
             .fill(Nexis.surface)
             .overlay(RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)

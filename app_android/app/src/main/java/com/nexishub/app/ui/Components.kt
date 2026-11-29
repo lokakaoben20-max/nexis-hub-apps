@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -86,6 +88,18 @@ fun ServiceTile(icons: List<Int>, size: Dp = 46.dp, tour: Int = 0, delayMs: Long
             // Feuille fermée pendant le tour : on revient à l'icône principale.
             index = 0
         }
+    }
+    val image3D = Icones3D.drawable(icons[0], size)
+    if (image3D != null) {
+        // Test 3D : l'objet remplace le carré blanc, sans tour animé.
+        Box(modifier = Modifier.size(size).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+            Image(
+                painterResource(image3D),
+                contentDescription = null,
+                modifier = Modifier.requiredSize(size * 1.2f),
+            )
+        }
+        return
     }
     val shape = RoundedCornerShape(size * 0.32f)
     Box(

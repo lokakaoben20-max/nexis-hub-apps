@@ -131,6 +131,17 @@ final class PictogrammesTests: XCTestCase {
         XCTAssertNotNil(UIImage(named: "LogoBlanc", in: bundle, with: nil), "logo écrit absent")
     }
 
+    func testEvery3DServiceIconIsInTheAppBundle() {
+        let bundle = Bundle(for: NexisHub.AppModel.self)
+        XCTAssertEqual(Icones3D.allNames.count, 11)
+        for name in Icones3D.allNames {
+            XCTAssertNotNil(UIImage(named: name, in: bundle, with: nil), "\(name) absent du catalogue 3D")
+        }
+        // Petite taille : le pictogramme plat est gardé.
+        XCTAssertNil(Icones3D.name(forMainIcon: "ph_wrench", size: 38))
+        XCTAssertEqual(Icones3D.name(forMainIcon: "ph_wrench", size: 44), "i3d_plomberie")
+    }
+
     func testOtherServiceStaysStill() {
         XCTAssertEqual(Pictogrammes.icons(for: .autre).count, 1)
     }
