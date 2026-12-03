@@ -16,7 +16,7 @@ class FestivalStoryTest {
     private var at = Instant.parse("2026-12-21T08:00:00Z")
     private val repo = DemoRepository(now = at, clock = { at })
 
-    private fun wait(seconds: Long) { at = at.plus(Duration.ofSeconds(seconds)) }
+    private fun pass(seconds: Long) { at = at.plus(Duration.ofSeconds(seconds)) }
 
     @Test
     fun requestReceivesQuotesThenProviderAdvancesAndMoneyIsReleasedOnConfirmation() = runBlocking {
@@ -25,7 +25,7 @@ class FestivalStoryTest {
         assertEquals(MissionStatus.PENDING, repo.mission(id).status)
         assertTrue(repo.quotes(id).isEmpty())
 
-        wait(9)
+        pass(9)
         assertEquals(MissionStatus.QUOTED, repo.mission(id).status)
         val quote = repo.quotes(id).first()
         assertEquals(3, repo.quotes(id).size)
@@ -38,9 +38,9 @@ class FestivalStoryTest {
         assertEquals(before.secured.getValue(Currency.CDF).minorUnits + quote.price.minorUnits,
             during.secured.getValue(Currency.CDF).minorUnits)
 
-        wait(10)
+        pass(10)
         assertEquals(MissionStatus.IN_PROGRESS, repo.mission(id).status)
-        wait(30)
+        pass(30)
         assertEquals(MissionStatus.AWAITING_CONFIRMATION, repo.mission(id).status)
 
         val done = repo.confirmDone(id)
