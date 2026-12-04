@@ -29,7 +29,9 @@ struct ServicePickerView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(app.t("pickServiceHint"))
+                    // Demandes pas encore branchées : le catalogue se regarde
+                    // seulement, sans rien qui fasse semblant d'envoyer.
+                    Text(app.t(canRequest ? "pickServiceHint" : "servicesComingSoon"))
                         .font(.body(15)).foregroundStyle(Nexis.muted)
                     if filtered.isEmpty {
                         Text(app.t("noServiceMatches"))
@@ -37,14 +39,18 @@ struct ServicePickerView: View {
                     }
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(filtered) { item in
-                            NavigationLink(value: PickerStep.request(item.id)) {
-                                ServiceCell(item: item, tour: tours[item.id] ?? 0,
-                                            delay: delays[item.id] ?? 0)
+                            if canRequest {
+                                NavigationLink(value: PickerStep.request(item.id)) {
+                                    ServiceCell(item: item, tour: tours[item.id] ?? 0,
+                                                delay: delays[item.id] ?? 0)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                ServiceCell(item: item, tour: tours[item.id] ?? 0, delay: delays[item.id] ?? 0)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    notInList
+                    if canRequest { notInList }
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 24)
@@ -65,7 +71,7 @@ struct ServicePickerView: View {
                 switch step {
                 case .request(let id):
                     if let item = catalog.first(where: { $0.id == id }) {
-                        RequestServiceView(item: item, onDone: onRequested)
+                        RequestFlowView(item: item, onDone: onRequested)
                     }
                 case .describe:
                     DescribeNeedView(onDone: { dismiss() })
@@ -103,6 +109,8 @@ struct ServicePickerView: View {
         }
     }
 
+    private var canRequest: Bool { app.has(.requests) }
+
     /// La recherche accepte le nom affiché et le nom d'origine du catalogue.
     private var filtered: [CatalogService] {
         let needle = query.trimmingCharacters(in: .whitespaces)
@@ -116,11 +124,7 @@ struct ServicePickerView: View {
     private var notInList: some View {
         NavigationLink(value: PickerStep.describe) {
             HStack(spacing: 14) {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Nexis.accent)
-                    .frame(width: 44, height: 44)
-                    .background(Nexis.soft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                PictoParcours.decrire.image(size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.t("cantFindService"))
                         .font(.body(15, .semibold)).foregroundStyle(Nexis.ink)
@@ -167,103 +171,6 @@ private struct ServiceCell: View {
     }
 }
 
-/// Demande pour un service du catalogue : commune et besoin. Rien n'est
-/// payé à cette étape ; dans l'aperçu, la demande est une simulation.
-struct RequestServiceView: View {
-    @Environment(AppModel.self) private var app
-    let item: CatalogService
-    let onDone: () -> Void
-
-    @State private var commune: String?
-    @State private var text = ""
-    @State private var sending = false
-    @State private var saved = false
-    @State private var failed = false
-
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var valid: Bool { commune != nil && (10...500).contains(trimmed.count) }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    ServiceTile(item, size: 48)
-                    Text(item.name(app.language)).font(.title(18)).foregroundStyle(Nexis.ink)
-                }
-                .listRowBackground(Color.clear)
-            }
-            Section {
-                Picker(app.t("commune"), selection: $commune) {
-                    Text("—").tag(String?.none)
-                    ForEach(app.repository.communes, id: \.self) { Text($0).tag(String?.some($0)) }
-                }
-                .pickerStyle(.navigationLink)
-                .font(.body(16))
-            }
-            Section {
-                TextField(app.t("describeTextHint"), text: $text, axis: .vertical)
-                    .lineLimit(4...8)
-                    .font(.body(16))
-            } header: {
-                Text(app.t("describeTextLabel")).font(.body(13, .semibold))
-            } footer: {
-                Text("\(trimmed.count)/500").font(.body(12)).foregroundStyle(Nexis.muted)
-            }
-            Section {
-                Label(app.t("serviceRequestDemo"), systemImage: "info.circle")
-                Label(app.t("serviceRequestNoPay"), systemImage: "lock.shield")
-            }
-            .font(.body(14))
-            .foregroundStyle(Nexis.muted)
-            if failed {
-                Text(app.t("requestNotSent")).font(.body(14)).foregroundStyle(Nexis.danger)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Nexis.bg)
-        .navigationTitle(app.t("requestService"))
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            Button(action: send) {
-                if sending {
-                    PictoLoader(size: 24, label: app.t("sendRequest"))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 1)
-                } else {
-                    WideLabel(text: app.t("sendRequest"))
-                }
-            }
-            .nxProminentButton()
-            .disabled(!valid || sending)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
-        }
-        .alert(app.t("serviceRequestSaved"), isPresented: $saved) {
-            Button(app.t("ok")) { onDone() }
-        } message: {
-            Text(app.t("serviceRequestSavedText"))
-        }
-        .sensoryFeedback(.success, trigger: saved)
-    }
-
-    private func send() {
-        guard valid, let commune else { return }
-        sending = true
-        failed = false
-        Task {
-            do {
-                try await app.repository.requestService(
-                    serviceId: item.id, commune: commune, description: trimmed)
-                app.dataChanged()
-                saved = true
-            } catch {
-                failed = true
-            }
-            sending = false
-        }
-    }
-}
-
 /// « Décrire mon besoin » : une demande libre transmise à l'équipe.
 struct DescribeNeedView: View {
     @Environment(AppModel.self) private var app
@@ -271,6 +178,8 @@ struct DescribeNeedView: View {
 
     @State private var title = ""
     @State private var text = ""
+    /// Même clé à chaque nouvel essai du même texte : jamais deux envois.
+    @State private var key = UUID().uuidString.lowercased()
     @State private var sending = false
     @State private var sent = false
     @State private var failed = false
@@ -325,6 +234,8 @@ struct DescribeNeedView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
         }
+        .onChange(of: title) { key = UUID().uuidString.lowercased() }
+        .onChange(of: text) { key = UUID().uuidString.lowercased() }
         .alert(app.t("requestSent"), isPresented: $sent) {
             Button(app.t("backHome")) { onDone() }
         } message: {
@@ -337,7 +248,7 @@ struct DescribeNeedView: View {
         sending = true
         Task {
             do {
-                try await app.repository.sendFreeRequest(title: title, text: text)
+                try await app.repository.sendFreeRequest(title: title, text: text, key: key)
                 sent = true
             } catch {
                 failed = true
