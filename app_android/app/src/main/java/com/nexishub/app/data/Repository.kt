@@ -8,10 +8,20 @@ import java.time.ZoneId
 
 /** Ce que les écrans lisent. Une seule source : le serveur Nexis.
  *
- * Aujourd'hui seule l'implémentation de démonstration existe (données
- * fictives, aucun appel réseau, aucun argent). La connexion au serveur
- * (/api/app/v1) la remplacera sans changer les écrans. */
+ * Deux implémentations : la démonstration (données fictives, aucun appel
+ * réseau, aucun argent) et `ServerRepository`, branchée à /api/app/v1. */
 interface NexisRepository {
+    /** Ce que ce dépôt sait vraiment faire. Un écran dont la fonction n'y est
+     * pas est masqué : jamais de données fictives à côté de vraies données. */
+    val features: Set<AppFeature>
+
+    /** Vrai quand la personne va chercher son code dans Telegram ou WhatsApp
+     * (lien ouvert par l'app) plutôt que de le recevoir directement. */
+    val codeComesFromChannelLink: Boolean
+
+    /** Une session est gardée sur ce téléphone (le code NexisHub reste alors). */
+    val hasStoredSession: Boolean
+
     /** Canaux par lesquels le serveur envoie réellement un code. Un canal
      * absent n'est pas montré : jamais d'option qui fait semblant. */
     val codeChannels: List<CodeChannel>
@@ -21,17 +31,31 @@ interface NexisRepository {
     /** Version en vigueur des conditions des prestataires. */
     val providerTermsVersion: LocalDate
 
-    /** Demande au serveur d'envoyer le code de connexion par ce canal. */
-    suspend fun sendCode(phone: String, channel: CodeChannel)
+    /** Charge ce qui sert avant la connexion (canaux, communes, version des
+     * CGU). À rappeler si une liste est vide : le réseau a pu manquer. */
+    suspend fun prepare()
 
-    /** Démonstration : ouvre le compte du numéro s'il existe. */
-    fun openAccount(phone: String): Boolean
+    /** Reprend la session gardée sur ce téléphone. Vrai si elle est valable. */
+    suspend fun restoreSession(): Boolean
 
-    /** Crée le profil seulement si les conditions en vigueur sont acceptées. */
-    fun registerClient(
+    /** Demande au serveur d'envoyer le code de connexion par ce canal. Le
+     * lien rendu ouvre Telegram ou WhatsApp, où la personne reçoit le code ;
+     * `null` quand il n'y a rien à ouvrir. */
+    suspend fun sendCode(phone: String, channel: CodeChannel): String?
+
+    /** Vérifie le code reçu et ouvre la session. Vrai si le compte a déjà un
+     * profil client ; faux s'il reste à s'inscrire. */
+    suspend fun verifyCode(phone: String, code: String): Boolean
+
+    /** Crée le profil seulement si les conditions en vigueur sont acceptées
+     * (refus : `NexisRefusal`). */
+    suspend fun registerClient(
         phone: String, firstName: String, lastName: String,
         commune: String, acceptedTermsVersion: LocalDate?,
-    ): Boolean
+    )
+
+    /** Ferme la session de ce téléphone (serveur compris). */
+    suspend fun signOut()
 
     suspend fun profile(): Profile
     suspend fun wallet(): Wallet
@@ -44,11 +68,18 @@ interface NexisRepository {
     /** Le catalogue des services, dans l'ordre voulu par le serveur. */
     suspend fun serviceCatalog(): List<CatalogService>
 
-    /** Crée une mission en attente de devis pour un service du catalogue. */
-    suspend fun requestService(serviceId: String, commune: String, description: String)
+    /** Crée une mission en attente de devis : spécialité, mode, type de lieu et
+     * lieu exact quand le service en a. Seuls les prestataires qui y
+     * correspondent sont prévenus (règle du serveur). */
+    suspend fun requestService(draft: ServiceRequestDraft)
 
-    /** « Décrire mon besoin » : une demande libre transmise à l'équipe. */
-    suspend fun sendFreeRequest(title: String, text: String)
+    /** « Décrire mon besoin » : une demande libre transmise à l'équipe.
+     * `key` : la même à chaque nouvel essai de la même demande. */
+    suspend fun sendFreeRequest(title: String, text: String, key: String)
+
+    /** Spécialité absente de la liste d'un service : le texte part à l'équipe,
+     * sans mission, sans prestataire prévenu, sans paiement. */
+    suspend fun reportMissingSpecialty(service: CatalogService, specialty: String, text: String, key: String)
 
     // --- Profil et compte ---
 
@@ -186,6 +217,25 @@ interface NexisRepository {
     suspend fun replaceDocument(orgId: Int, kind: OrgDocKind)
 }
 
+/** Les parties de l'app qui ont besoin du serveur au-delà du compte
+ * (connexion, profil, catalogue, téléphones, textes juridiques, toujours là). */
+enum class AppFeature {
+    /** Demander un service, suivre ses missions, devis. */
+    REQUESTS,
+
+    /** Portefeuille, paiements, retraits. */
+    MONEY,
+
+    /** Devenir prestataire, espace prestataire. */
+    PROVIDER,
+
+    /** Espaces entreprise. */
+    ORGANIZATIONS,
+
+    /** Notifications et leurs réglages, aide et litiges. */
+    NOTIFICATIONS,
+}
+
 /** Données FICTIVES de l'aperçu, reprises de l'app Flutter
  * (app_mobile/lib/data/demo_repository.dart). */
 class DemoRepository(
@@ -202,15 +252,34 @@ class DemoRepository(
     private val requested = mutableMapOf<String, MutableList<Mission>>()
     private var nextRequestId = 1000
 
+    /** Démonstration : tout est montré, avec des données fictives. */
+    override val features: Set<AppFeature> = AppFeature.entries.toSet()
+    override val codeComesFromChannelLink = false
+    override val hasStoredSession = false
+
     override val codeChannels = listOf(CodeChannel.WHATSAPP, CodeChannel.TELEGRAM, CodeChannel.SMS)
+
+    override suspend fun prepare() = Unit
+
+    /** Démonstration : aucune session ne survit à l'app. */
+    override suspend fun restoreSession(): Boolean = false
 
     /** Démonstration : aucun message ne part. L'envoi réel prend un moment ;
      * ce délai le reproduit pour que l'attente (pictogrammes qui se relaient)
      * se voie et se teste dans l'aperçu. */
-    override suspend fun sendCode(phone: String, channel: CodeChannel) {
+    override suspend fun sendCode(phone: String, channel: CodeChannel): String? {
         require(DrcPhone.parse(phone).isValid && channel in codeChannels) { "Invalid code request" }
         kotlinx.coroutines.delay(1_500)
+        return null
     }
+
+    /** Démonstration : tout code à 6 chiffres est accepté. */
+    override suspend fun verifyCode(phone: String, code: String): Boolean {
+        if (code.length != 6 || !code.all { it.isDigit() }) throw NexisRefusal("invalid_code")
+        return openAccount(phone)
+    }
+
+    override suspend fun signOut() = Unit
 
     override val communes = listOf(
         "Bandalungwa", "Barumbu", "Bumbu", "Gombe", "Kalamu", "Kasa-Vubu",
@@ -223,24 +292,23 @@ class DemoRepository(
 
     private val isSample get() = activePhone == SAMPLE_PHONE
 
-    override fun openAccount(phone: String): Boolean {
+    private fun openAccount(phone: String): Boolean {
         if (phone != SAMPLE_PHONE && phone !in registered) return false
         activePhone = phone
         return true
     }
 
-    override fun registerClient(
+    override suspend fun registerClient(
         phone: String, firstName: String, lastName: String,
         commune: String, acceptedTermsVersion: LocalDate?,
-    ): Boolean {
+    ) {
         val first = firstName.trim()
         val last = lastName.trim()
         if (phone == SAMPLE_PHONE || phone in registered || first.isEmpty() || last.isEmpty() ||
             commune !in communes || acceptedTermsVersion != signupTermsVersion
-        ) return false
+        ) throw NexisRefusal("signup_refused")
         registered[phone] = Profile(first, last, phone, commune, termsVersion = acceptedTermsVersion)
         activePhone = phone
-        return true
     }
 
     private var sampleProfile = Profile(
@@ -427,12 +495,13 @@ class DemoRepository(
      * un service tout juste approuvé apparaît. */
     override suspend fun serviceCatalog(): List<CatalogService> = listOf(
         CatalogService("plomberie", "Plomberie", 0xFF0350E6, service = Service.PLOMBERIE,
-            lastRequested = if (isSample) ago(days = 2) else null),
+            lastRequested = if (isSample) ago(days = 2) else null, specialties = demoPlumbing),
         CatalogService("nettoyage", "Nettoyage", 0xFF1E8A4C, service = Service.NETTOYAGE,
             lastRequested = if (isSample) ago(days = 6) else null),
         CatalogService("electricite", "Électricité", 0xFFC98200, service = Service.ELECTRICITE, recommended = true),
         CatalogService("climatisation", "Climatisation", 0xFF0A84D6, service = Service.CLIMATISATION),
-        CatalogService("informatique", "Informatique", 0xFF021937, service = Service.INFORMATIQUE),
+        CatalogService("informatique", "Informatique", 0xFF021937, service = Service.INFORMATIQUE,
+            specialties = demoComputing),
         CatalogService("peinture", "Peinture", 0xFFB4531A,
             translations = mapOf("en" to "Painting", "ln" to "Kopakola langi"), isNew = true),
         CatalogService("coiffure", "Coiffure", 0xFFC2416B, service = Service.COIFFURE),
@@ -442,10 +511,45 @@ class DemoRepository(
             translations = mapOf("en" to "Moving", "ln" to "Kokende kofanda esika mosusu"), isNew = true),
     )
 
-    override suspend fun requestService(serviceId: String, commune: String, description: String) {
-        val detail = description.trim()
-        val item = serviceCatalog().firstOrNull { it.id == serviceId }
-        require(item != null && commune in communes && detail.length in 10..500) { "Invalid service request" }
+    /** Aperçu : quelques spécialités du catalogue proposé, pour montrer le
+     * parcours (sur place seulement, ou sur place et à distance). */
+    private val demoPlumbing = listOf(
+        CatalogSpecialty("fuites", mapOf("fr" to "Recherche et réparation de fuites",
+            "en" to "Leak detection and repair"), listOf(InterventionMode.ON_SITE), SpecialtySheet("2026-12-04.3", mapOf(
+                "fr" to SheetText(
+                    "De l’eau s’échappe d’un tuyau, d’un raccord ou d’un équipement de plomberie. Le prestataire " +
+                        "cherche l’origine de la fuite et vous propose une réparation adaptée.",
+                    listOf("Repérage du point de fuite sur une installation accessible",
+                        "Réparation localisée du raccord ou du tuyau selon le diagnostic"),
+                    listOf("Débouchage d’une évacuation",
+                        "Recherche d’une fuite encastrée nécessitant une ouverture importante sans accord préalable"),
+                ),
+                "en" to SheetText(
+                    "Water is leaking from a pipe, fitting or plumbing fixture. The provider finds the source and " +
+                        "recommends a suitable repair.",
+                    listOf("Find the source of the leak on accessible plumbing",
+                        "Repair the affected fitting or pipe section as indicated by the assessment"),
+                    listOf("Clear a blocked drain",
+                        "Investigate a concealed leak that requires major opening-up work without prior agreement"),
+                ),
+            ))),
+        CatalogSpecialty("debouchage", mapOf("fr" to "Débouchage de canalisations",
+            "en" to "Drain unblocking"), listOf(InterventionMode.ON_SITE)),
+    )
+    private val demoComputing = listOf(
+        CatalogSpecialty("depannage_logiciel", mapOf("fr" to "Dépannage logiciel d’ordinateurs",
+            "en" to "Computer software troubleshooting"), listOf(InterventionMode.ON_SITE, InterventionMode.REMOTE)),
+        CatalogSpecialty("depannage_materiel", mapOf("fr" to "Dépannage matériel d’ordinateurs",
+            "en" to "Computer hardware repair"), listOf(InterventionMode.ON_SITE)),
+    )
+
+    override suspend fun requestService(draft: ServiceRequestDraft) {
+        val detail = draft.description.trim()
+        val commune = draft.commune
+        val item = serviceCatalog().firstOrNull { it.id == draft.service.id }
+        require(item != null && commune in communes && detail.length in 10..500 && draft.isComplete) {
+            "Invalid service request"
+        }
         val mission = Mission(
             id = nextRequestId++, service = item.service ?: Service.AUTRE, catalogService = item,
             commune = commune, status = MissionStatus.PENDING, payment = PaymentState.NONE,
@@ -455,7 +559,9 @@ class DemoRepository(
     }
 
     /** Aperçu : la demande n'est envoyée nulle part. */
-    override suspend fun sendFreeRequest(title: String, text: String) = Unit
+    override suspend fun sendFreeRequest(title: String, text: String, key: String) = Unit
+
+    override suspend fun reportMissingSpecialty(service: CatalogService, specialty: String, text: String, key: String) = Unit
 
     // --- Profil et compte ---
 
@@ -984,7 +1090,11 @@ class DemoRepository(
             "org-pending" -> setOrgs(demoRequest(OrgStatus.REVIEWING))
             "org-correction" -> setOrgs(demoRequest(OrgStatus.CORRECTION))
             "org-approved" -> setOrgs(demoRequest(OrgStatus.OPEN))
-            "org-intro", "org-step1", "org-rep-unverified", "org-docs", "org-terms" -> setOrgs()
+            "org-rep-unverified" -> {
+                sampleProfile = sampleProfile.copy(providerStatus = null, identityVerified = false)
+                setOrgs()
+            }
+            "org-intro", "org-step1", "org-rep-verified", "org-docs", "org-terms" -> setOrgs()
             else -> if (capture in OrgDemo.representativeCaptures) setOrgs(demoOrg(OrgRole.REPRESENTATIVE))
         }
     }

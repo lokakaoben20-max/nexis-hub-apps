@@ -31,10 +31,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nexishub.app.data.AndroidBiometrics
+import com.nexishub.app.data.ApiClient
 import com.nexishub.app.data.AppSecurity
 import com.nexishub.app.data.DemoRepository
 import com.nexishub.app.data.KeystoreCodeVault
+import com.nexishub.app.data.KeystoreDeviceSigner
+import com.nexishub.app.data.KeystoreSessionVault
 import com.nexishub.app.data.MemoryCodeVault
+import com.nexishub.app.data.OrgDemo
+import com.nexishub.app.data.ServerConfig
+import com.nexishub.app.data.ServerRepository
 import com.nexishub.app.data.Texts
 import com.nexishub.app.screens.EntryFlow
 import com.nexishub.app.screens.GateSheet
@@ -65,9 +71,30 @@ class MainActivity : FragmentActivity() {
         } else {
             AppSecurity(KeystoreCodeVault(applicationContext), AndroidBiometrics(applicationContext))
         }
-        val app = AppModel(DemoRepository(), texts, security, intent.getStringExtra("language") ?: AppModel.defaultLanguage())
+        // Avec une adresse de serveur (NEXIS_API_BASE_URL à la construction),
+        // l'app parle au vrai serveur ; sans, ou pour les captures de la CI,
+        // elle reste en démonstration.
+        val serverUrl = if (capture == null) ServerConfig.baseUrl(BuildConfig.NEXIS_API_BASE_URL) else null
+        val api = serverUrl?.let {
+            ApiClient(
+                it, KeystoreSessionVault(applicationContext), KeystoreDeviceSigner(),
+                appVersion = BuildConfig.NEXIS_APP_VERSION,
+            )
+        }
+        val demo = if (api == null) DemoRepository() else null
+        val language = intent.getStringExtra("language") ?: AppModel.defaultLanguage()
+        lateinit var app: AppModel
+        val repository = api?.let {
+            ServerRepository(it, deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(), language = { app.language })
+        } ?: demo!!
+        app = AppModel(repository, texts, security, language)
+        api?.onSessionLost = { runOnUiThread { if (app.signedIn) app.signOut() } }
         app.capture = capture?.code
         if (capture?.signedIn == true) app.signIn()
+        capture?.code?.let { code ->
+            if (code in OrgDemo.profileCaptures || code in OrgDemo.spaceCaptures) demo?.demoPreset(code)
+            if (code in OrgDemo.spaceCaptures) app.openOrgSpace(1)
+        }
         // L'émulateur n'a pas d'empreinte : les captures font comme si.
         when (capture) {
             null, Capture.PROTECT -> Unit
@@ -99,6 +126,7 @@ fun NexisRoot(app: AppModel, capture: Capture?) {
     var launched by rememberSaveable { mutableStateOf(capture != null) }
     LaunchedEffect(Unit) {
         if (!launched) {
+            app.restoreSession()
             delay(if (reduceMotion) 300L else 1_400L)
             launched = true
         }
@@ -222,9 +250,11 @@ enum class Capture(
     ORG_WITHDRAW(true, tab = 0),
     ORG_MEMBER(true, tab = 0),
     ORG_SPACE_PROFILE(true, tab = 3),
+    ORG_PHOTO(true, tab = 3),
     ORG_ASSIGN(true, tab = 1),
     ORG_INTRO(true, tab = 3),
     ORG_STEP1(true, tab = 3),
+    ORG_REP_VERIFIED(true, tab = 3),
     ORG_REP_UNVERIFIED(true, tab = 3),
     ORG_DOCS(true, tab = 3),
     ORG_TERMS(true, tab = 3),

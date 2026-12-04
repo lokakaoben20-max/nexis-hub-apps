@@ -30,6 +30,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nexishub.app
         PRODUCT_NAME: NexisHub
+        # Adresse HTTPS du serveur (/api/app/v1). Vide : démonstration, sans
+        # aucun appel réseau. La CI la donne pour la version des testeurs :
+        #   xcodebuild ... NEXIS_API_BASE_URL=https://exemple.org/
+        NEXIS_API_BASE_URL: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
     info:
@@ -40,6 +44,7 @@ targets:
         CFBundleLocalizations: [fr, ln, en]
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
+        NexisApiBaseURL: "$(NEXIS_API_BASE_URL)"
         UIAppFonts:
           - Inter.ttf
           - Unbounded.ttf
@@ -49,6 +54,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSCameraUsageDescription: "NexisHub utilise l’appareil photo pour scanner votre pièce d’identité et filmer une courte vidéo de vérification, sans son."
+        NSLocationWhenInUseUsageDescription: "NexisHub utilise votre position une seule fois, quand vous l’envoyez avec une demande sur place. Le prestataire ne la voit qu’après votre paiement."
         NSFaceIDUsageDescription: "NexisHub utilise Face ID pour ouvrir l’app et confirmer vos paiements. Votre visage reste dans votre iPhone."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
