@@ -11,9 +11,10 @@ struct HomeView: View {
     @State private var profile: Profile?
     @State private var wallet: Wallet = .empty
     @State private var missions: [Mission] = []
+    @State private var loaded = false
     @State private var showDone = false
     @State private var comingSoon: SheetTitle?
-    @State private var notifications: [AppNotification] = []
+    @State private var notifications: NotificationPage = .empty
     @State private var showingNotifications = false
     @State private var flow = MissionFlow()
 
@@ -30,7 +31,9 @@ struct HomeView: View {
                     }
                     if !app.has(.requests) {
                         servicesSoon
-                    } else if missions.isEmpty {
+                    } else if !loaded {
+                        lastServicesPlaceholder
+                    } else if missions.isEmpty, app.outgoing == nil {
                         firstRequest
                     } else {
                         lastServices
@@ -47,9 +50,9 @@ struct HomeView: View {
                     HeaderIconButton(systemImage: "plus", label: app.t("requestService"), action: onPickService)
                 }
                 // La cloche : un point rouge quand une notification n'a pas été lue.
-                if app.has(.notifications) {
+                if app.has(.bell) {
                     HeaderIconButton(systemImage: "bell", label: app.t("notifications"),
-                                     dot: notifications.contains(where: { !$0.read })) {
+                                     dot: notifications.unreadCount > 0) {
                         showingNotifications = true
                     }
                 }
@@ -62,12 +65,13 @@ struct HomeView: View {
                     .accessibilityLabel(app.t("navProfile"))
                 }
             }
+            .onAppear { if app.capture == "notifications-empty" { showingNotifications = true } }
             .navigationDestination(isPresented: $showingNotifications) {
-                NotificationsView(items: notifications)
+                NotificationsView(page: $notifications)
             }
             .sheet(item: $comingSoon) { item in ComingSoonView(title: item.id) }
             .missionDestinations()
-            .task(id: app.revision) { await load() }
+            .liveRefresh { await load() }
         }
         .missionFlow(flow, tab: .home)
     }
@@ -83,7 +87,19 @@ struct HomeView: View {
         profile = try? await repo.profile()
         if app.has(.money) { wallet = (try? await repo.wallet()) ?? .empty }
         if app.has(.requests) { missions = (try? await repo.missions()) ?? [] }
-        if app.has(.notifications) { notifications = (try? await repo.notifications()) ?? [] }
+        // Hors ligne : la cloche garde ce qu'elle montrait.
+        if app.has(.bell), let page = try? await repo.notifications(before: nil) { notifications = page }
+        loaded = true
+    }
+
+    /// Les deux dernières prestations, pendant la première lecture.
+    private var lastServicesPlaceholder: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(app.t("lastServices"))
+                .font(.title(18)).foregroundStyle(Nexis.ink)
+            VStack(spacing: 0) { MissionRowsPlaceholder(count: shown, padded: true) }
+                .background(Nexis.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
     }
 
     private var quickActions: some View {
@@ -154,12 +170,24 @@ struct HomeView: View {
                 Text(app.t("tabDone")).tag(true)
             }
             .pickerStyle(.segmented)
-            if list.isEmpty {
-                Text(app.t("noMissions"))
-                    .font(.body(15)).foregroundStyle(Nexis.muted)
-                    .padding(.vertical, 12)
+            let outgoing = showDone ? nil : app.outgoing
+            if list.isEmpty, outgoing == nil {
+                VStack(spacing: 6) {
+                    Illustration.aucuneMission.image(height: 170)
+                    Text(app.t("noMissions"))
+                        .font(.body(15)).foregroundStyle(Nexis.muted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             } else {
                 VStack(spacing: 0) {
+                    if let outgoing {
+                        OutgoingRow(outgoing: outgoing)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        if !list.isEmpty { Divider().padding(.leading, 74) }
+                    }
                     ForEach(list.prefix(shown)) { mission in
                         Button { flow.open(mission, app: app) } label: {
                             MissionRow(mission: mission)
@@ -168,12 +196,15 @@ struct HomeView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .missionMenu(mission, flow: flow)
                         if mission.id != list.prefix(shown).last?.id {
                             Divider().padding(.leading, 74)
                         }
                     }
                 }
                 .background(Nexis.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .animation(.snappy, value: app.outgoing)
+                .animation(.snappy, value: list.map(\.id))
                 if list.count > shown {
                     Button(app.t("seeMissions", ["count": String(list.count)])) { onTab(.missions) }
                         .font(.body(15, .semibold))
@@ -294,33 +325,91 @@ struct WalletCard: View {
     }
 }
 
-/// Les notifications : la liste, ou un écran vide tant qu'il n'y en a pas.
+/// La cloche : les notifications de la personne, les plus récentes d'abord,
+/// ou un écran vide tant qu'il n'y en a pas. Toucher une ligne non lue la
+/// marque comme lue sur le serveur ; la suite se charge en descendant.
 struct NotificationsView: View {
     @Environment(AppModel.self) private var app
-    let items: [AppNotification]
+    @Binding var page: NotificationPage
+    @State private var loading = false
+    @State private var failed = false
 
     var body: some View {
         Group {
-            if items.isEmpty {
-                ContentUnavailableView {
-                    Label(app.t("notifications"), systemImage: "bell")
-                } description: {
-                    Text(app.t("noMissions"))
+            if page.items.isEmpty && loading {
+                ProgressView()
+            } else if page.items.isEmpty {
+                VStack(spacing: 8) {
+                    Illustration.aucuneNotification.image(height: 200)
+                    Text(app.t("notifications")).font(.title(20)).foregroundStyle(Nexis.ink)
+                    Text(app.t(failed ? "notificationsLoadFailed" : "noNotifications"))
+                        .font(.body(15)).foregroundStyle(Nexis.muted)
+                    if failed {
+                        Button(app.t("retry")) { Task { await reload() } }
+                            .padding(.top, 8)
+                    }
                 }
+                .multilineTextAlignment(.center)
+                .padding(24)
             } else {
                 List {
-                    ForEach(items) { (item: AppNotification) in
-                        NotificationRow(item: item)
-                            .listRowBackground(item.read ? Nexis.surface : Nexis.soft)
+                    ForEach(page.items) { (item: AppNotification) in
+                        Button { Task { await markRead(item) } } label: {
+                            NotificationRow(item: item)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(item.read ? Nexis.surface : Nexis.soft)
+                        .onAppear {
+                            if item.id == page.items.last?.id { Task { await loadMore() } }
+                        }
+                    }
+                    if failed {
+                        Button(app.t("retry")) { Task { await loadMore() } }
+                            .listRowBackground(Nexis.surface)
+                    } else if page.nextBefore != nil {
+                        ProgressView().frame(maxWidth: .infinity).listRowBackground(Nexis.surface)
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .refreshable { await reload() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Nexis.bg)
         .navigationTitle(app.t("notifications"))
         .navigationBarTitleDisplayMode(.inline)
+        .task { await reload() }
+    }
+
+    /// Relit la première page (ouverture de l'écran, tirer pour actualiser).
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do {
+            page = try await app.repository.notifications(before: nil)
+            failed = false
+        } catch {
+            // Hors ligne : on garde ce qui est montré, avec « Réessayer ».
+            failed = true
+        }
+    }
+
+    private func loadMore() async {
+        guard let before = page.nextBefore, !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            page = page.appending(try await app.repository.notifications(before: before))
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+
+    /// Lue sur le serveur d'abord : la ligne ne change que s'il l'a noté.
+    private func markRead(_ item: AppNotification) async {
+        guard !item.read, let updated = try? await app.repository.markNotificationRead(id: item.id) else { return }
+        page = page.marking(updated)
     }
 }
 
@@ -329,12 +418,22 @@ private struct NotificationRow: View {
     let item: AppNotification
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(item.title).font(.body(15, .semibold, relativeTo: .headline))
-            Text(item.message).font(.body(14, relativeTo: .subheadline)).foregroundStyle(Nexis.muted)
-            Text(app.day(item.when)).font(.body(12, relativeTo: .caption1)).foregroundStyle(Nexis.muted)
+        HStack(alignment: .top, spacing: 10) {
+            Circle()
+                .fill(item.read ? Color.clear : Nexis.brand)
+                .frame(width: 8, height: 8)
+                .padding(.top, 6)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.body(15, .semibold, relativeTo: .headline))
+                Text(item.message).font(.body(14, relativeTo: .subheadline)).foregroundStyle(Nexis.muted)
+                Text(app.day(item.when)).font(.body(12, relativeTo: .caption1)).foregroundStyle(Nexis.muted)
+            }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(item.read ? "" : app.t("notificationUnread"))
     }
 }
 
@@ -344,6 +443,9 @@ private struct NotificationRow: View {
 private struct CurrencySwitch: View {
     @Binding var selection: Currency
     let label: String
+    /// La pastille blanche glisse d'une devise à l'autre.
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
@@ -355,7 +457,11 @@ private struct CurrencySwitch: View {
                         .foregroundStyle(isOn ? Nexis.brand : Color.white)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
-                        .background(Capsule().fill(isOn ? Color.white : Color.clear))
+                        .background {
+                            if isOn {
+                                Capsule().fill(Color.white).matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -365,7 +471,7 @@ private struct CurrencySwitch: View {
         .padding(3)
         .nxOnBrandPill()
         .fixedSize()
-        .animation(.snappy(duration: 0.2), value: selection)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }

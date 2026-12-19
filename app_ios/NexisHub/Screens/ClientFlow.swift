@@ -29,6 +29,8 @@ enum MissionRoute: Hashable {
     case becomeProvider
     case security
     case portfolio
+    /// Espace équipe (admins NexisHub).
+    case team
     // Espace entreprise.
     case orgCreate
     case orgStatus(Int)
@@ -49,7 +51,7 @@ enum MissionRoute: Hashable {
     static func forCapture(_ capture: String?) -> [MissionRoute]? {
         switch capture {
         case "tracking": return [.tracking(51)]
-        case "quotes", ShowcaseDemo.capture: return [.quotes(52)]
+        case "quotes", "quotes-empty", ShowcaseDemo.capture: return [.quotes(52)]
         case "pay": return [.quotes(52), .pay(mission: 52, quote: 521)]
         case "pending": return [.pending(mission: 52, quote: 521, via: .mpesa)]
         case "confirm": return [.tracking(49), .confirm(49)]
@@ -201,6 +203,7 @@ private struct MissionScreen: View {
         case .legal: LegalView()
         case .becomeProvider: BecomeProviderView()
         case .security: SecuritySettingsView()
+        case .team: TeamView()
         case .portfolio: PortfolioView()
         case .orgCreate: OrgCreateView()
         case .orgStatus(let id): OrgStatusView(orgId: id)
@@ -258,13 +261,26 @@ struct TrackingView: View {
     @Environment(MissionFlow.self) private var flow
     let missionId: Int
     @State private var mission: Mission?
+    /// Monte quand le prestataire arrive pendant que le suivi est ouvert.
+    @State private var arrivals = 0
 
     var body: some View {
         Group {
             if let mission { content(mission) } else { FlowLoading(label: app.t("trackTitle")) }
         }
         .flowTitle(app.t("trackTitle"), subtitle: mission.map(app.place))
-        .task(id: app.revision) { mission = try? await app.repository.mission(missionId) }
+        .sensoryFeedback(.success, trigger: arrivals)
+        // L'étape suivante s'allume d'elle-même ; l'arrivée se dit et se sent.
+        .liveRefresh(every: 15) {
+            guard let fresh = try? await app.repository.mission(missionId) else { return }
+            let wasAway = mission.map { $0.steps[.onSite] == nil } ?? false
+            let arrived = wasAway && fresh.steps[.onSite] != nil
+            withAnimation(.snappy) { mission = fresh }
+            if arrived {
+                arrivals += 1
+                flow.say(app.t("trackOnSiteNow", ["name": fresh.providerFirstName]))
+            }
+        }
     }
 
     @ViewBuilder
@@ -412,6 +428,8 @@ struct QuotesView: View {
     @State private var quotes: [Quote] = []
     @State private var showcases: [Int: ProviderShowcase] = [:]
     @State private var shown: ShownShowcase?
+    /// Monte quand un devis arrive pendant que l'écran est ouvert.
+    @State private var arrivals = 0
 
     var body: some View {
         Group {
@@ -432,6 +450,18 @@ struct QuotesView: View {
                                       }) {
                                 flow.push(.pay(mission: mission.id, quote: quote.id))
                             }
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                        if quotes.isEmpty {
+                            VStack(spacing: 8) {
+                                Illustration.demandeEnvoyee.image(height: 200)
+                                Text(app.t("statusPending")).font(.title(20)).foregroundStyle(Nexis.ink)
+                                Text(app.t("reqSentText")).font(.body(15)).foregroundStyle(Nexis.muted)
+                                    .lineSpacing(3)
+                            }
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
                         }
                         InfoNote(text: app.t("securedUntilDone"), systemImage: "lock.shield.fill")
                     }
@@ -444,9 +474,26 @@ struct QuotesView: View {
         }
         .flowTitle(app.t("compareQuotes"), subtitle: mission.map(app.place))
         .sheet(item: $shown) { item in ShowcaseView(quote: item.quote, showcase: item.showcase) }
-        .task(id: app.revision) {
-            mission = try? await app.repository.mission(missionId)
-            quotes = (try? await app.repository.quotes(missionId: missionId)) ?? []
+        .sensoryFeedback(.impact(weight: .light), trigger: arrivals)
+        // Les devis arrivent au fil de l'eau : chacun prend sa place, sans
+        // tirer l'écran.
+        .liveRefresh {
+            let fresh = try? await app.repository.mission(missionId)
+            guard let read = try? await app.repository.quotes(missionId: missionId) else {
+                if let fresh { mission = fresh }
+                return
+            }
+            let known = Set(quotes.map(\.id))
+            let new = mission == nil ? [] : read.filter { !known.contains($0.id) }
+            withAnimation(.snappy) {
+                if let fresh { mission = fresh }
+                quotes = read
+            }
+            if let first = new.first {
+                arrivals += 1
+                flow.say(new.count == 1 ? app.t("quoteArrived", ["name": first.providerName])
+                                        : app.plural("quotesArrived", count: new.count))
+            }
             var found: [Int: ProviderShowcase] = [:]
             for quote in quotes {
                 if let showcase = try? await app.repository.providerShowcase(quoteId: quote.id) { found[quote.id] = showcase }

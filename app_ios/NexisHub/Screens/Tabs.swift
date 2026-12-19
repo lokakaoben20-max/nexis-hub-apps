@@ -5,8 +5,13 @@ import SwiftUI
 struct MissionsView: View {
     @Environment(AppModel.self) private var app
     @State private var missions: [Mission] = []
+    @State private var loaded = false
     @State private var showDone = false
     @State private var flow = MissionFlow()
+    /// La mission qui vient d'arriver au serveur, mise en avant un instant.
+    @State private var highlighted: Int?
+    /// Demandes arrivées déjà vues par cette liste.
+    @State private var seenDeliveries: Int?
 
     var body: some View {
         let list = showDone ? missions.filter { $0.status == .completed } : missions.filter(\.isActive)
@@ -22,15 +27,28 @@ struct MissionsView: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    if list.isEmpty {
-                        Text(app.t("noMissions"))
-                            .font(.body(15)).foregroundStyle(Nexis.muted)
+                    if !showDone, let outgoing = app.outgoing {
+                        OutgoingRow(outgoing: outgoing)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    if !loaded {
+                        MissionRowsPlaceholder()
+                    } else if list.isEmpty, showDone || app.outgoing == nil {
+                        VStack(spacing: 6) {
+                            Illustration.aucuneMission.image(height: 190)
+                            Text(app.t("noMissions"))
+                                .font(.body(15)).foregroundStyle(Nexis.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
                     }
                     ForEach(list) { mission in
                         Button { flow.open(mission, app: app) } label: {
                             MissionRow(mission: mission)
                         }
                         .buttonStyle(.plain)
+                        .missionMenu(mission, flow: flow)
+                        .listRowBackground(highlighted == mission.id ? Nexis.accent.opacity(0.10) : nil)
                     }
                 }
             }
@@ -38,14 +56,37 @@ struct MissionsView: View {
             .background(Nexis.bg)
             .navigationTitle(app.t("myMissions"))
             .missionDestinations()
-            .task(id: app.revision) { missions = (try? await app.repository.missions()) ?? [] }
+            .animation(.snappy, value: list.map(\.id))
+            .animation(.snappy, value: app.outgoing)
+            .animation(.easeOut(duration: 0.6), value: highlighted)
+            .refreshable { await load() }
+            .liveRefresh { await load() }
         }
         .missionFlow(flow, tab: .missions)
+        .onChange(of: app.deliveries) { flow.say(app.t("requestSent")) }
         .onAppear {
             if let routes = MissionRoute.forCapture(app.capture), flow.path.isEmpty,
                !MissionRoute.providerCaptures.contains(app.capture ?? "") {
                 flow.path = routes
             }
+        }
+    }
+
+    private func load() async {
+        guard let fresh = try? await app.repository.missions() else {
+            loaded = true
+            return
+        }
+        let known = Set(missions.map(\.id))
+        let arrived = seenDeliveries.map { app.deliveries > $0 } ?? false
+        seenDeliveries = app.deliveries
+        missions = fresh
+        loaded = true
+        // La demande arrivée prend la place de sa ligne « Envoi… ».
+        if arrived, let new = fresh.first(where: { !known.contains($0.id) && $0.isActive }) {
+            highlighted = new.id
+            try? await Task.sleep(for: .seconds(2.5))
+            if highlighted == new.id { highlighted = nil }
         }
     }
 }
@@ -146,6 +187,7 @@ struct ProfileView: View {
     @State private var orgs: [Organization] = []
     @State private var invites: [OrgInvitation] = []
     @State private var switching = false
+    @State private var team = false
     @State private var flow = MissionFlow()
 
     var body: some View {
@@ -205,8 +247,14 @@ struct ProfileView: View {
                     }
                     row("iphone", app.t("myDevices"), app.plural("devicesCount", count: devicesCount), .devices)
                     row("lock.shield", app.t("securityRow"), app.t("securityRowSub"), .security)
-                    if app.has(.notifications) {
+                    if app.has(.help) {
                         row("questionmark.bubble", app.t("helpDisputes"), app.t("helpDisputesSub"), .help)
+                    }
+                }
+                if team {
+                    // Admins NexisHub seulement : la console d'équipe et ses confirmations.
+                    Section {
+                        row("person.badge.shield.checkmark", app.t("teamSpace"), app.t("teamSpaceSub"), .team)
                     }
                 }
                 if profile != nil && app.has(.organizations) {
@@ -242,6 +290,7 @@ struct ProfileView: View {
             .task(id: app.revision) {
                 profile = try? await app.repository.profile()
                 devicesCount = (try? await app.repository.devices())?.count ?? 1
+                team = await app.repository.isTeamMember()
                 if app.has(.provider) {
                     worksAsked = ((try? await app.repository.portfolioRequest()) ?? nil) != nil
                 }

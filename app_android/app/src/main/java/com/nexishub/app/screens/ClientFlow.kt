@@ -1,5 +1,13 @@
 package com.nexishub.app.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.activity.compose.PredictiveBackHandler
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -124,6 +132,8 @@ import com.nexishub.app.ui.ChoiceRow
 import com.nexishub.app.ui.ComingSoonContent
 import com.nexishub.app.ui.FlowLoading
 import com.nexishub.app.ui.FlowScaffold
+import com.nexishub.app.ui.Illustration
+import com.nexishub.app.ui.IllustrationImage
 import com.nexishub.app.ui.InfoNote
 import com.nexishub.app.ui.LocalPalette
 import com.nexishub.app.ui.Nexis
@@ -188,6 +198,7 @@ sealed interface MissionRoute {
     data object Security : MissionRoute
     data object Works : MissionRoute
     data object About : MissionRoute
+    data object Team : MissionRoute
 
     // Espace entreprise.
     data class OrgTeam(val orgId: Int) : MissionRoute
@@ -205,7 +216,7 @@ sealed interface MissionRoute {
         /** Écrans ouverts d'emblée pour les captures de la CI. */
         fun forCapture(capture: String?): List<MissionRoute>? = when (capture) {
             "tracking" -> listOf(Tracking(51))
-            "quotes", SHOWCASE_CAPTURE -> listOf(Quotes(52))
+            "quotes", "quotes-empty", SHOWCASE_CAPTURE -> listOf(Quotes(52))
             "pay" -> listOf(Quotes(52), Pay(52, 521))
             "pending" -> listOf(Pending(52, 521, MobileOperator.MPESA))
             "confirm" -> listOf(Tracking(49), Confirm(49))
@@ -290,10 +301,20 @@ suspend fun <T> attempt(block: suspend () -> T): T? = try {
 fun MissionFlowHost(flow: MissionFlow, tabs: @Composable () -> Unit) {
     val app = LocalApp.current
     val p = LocalPalette.current
+    // Retour par le bord : l'écran suit le geste, se réduit un peu et glisse,
+    // puis le retour se confirme en levant le doigt.
+    var backProgress by remember { mutableFloatStateOf(0f) }
     CompositionLocalProvider(LocalFlow provides flow) {
         Box(Modifier.fillMaxSize()) {
             tabs()
-            BackHandler(enabled = flow.path.isNotEmpty()) { flow.back() }
+            PredictiveBackHandler(enabled = flow.path.isNotEmpty()) { events ->
+                try {
+                    events.collect { backProgress = it.progress }
+                    flow.back()
+                } finally {
+                    backProgress = 0f
+                }
+            }
             // Profondeur affichée juste avant : avancer glisse depuis la droite.
             val depth = remember { IntArray(1) }
             AnimatedContent(
@@ -310,7 +331,18 @@ fun MissionFlowHost(flow: MissionFlow, tabs: @Composable () -> Unit) {
                 label = "mission",
             ) { route ->
                 if (route != null) {
-                    Box(Modifier.fillMaxSize().background(p.bg)) { MissionScreen(route) }
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                val progress = if (route == flow.path.lastOrNull()) backProgress else 0f
+                                scaleX = 1f - 0.08f * progress
+                                scaleY = 1f - 0.08f * progress
+                                translationX = 32.dp.toPx() * progress
+                                shape = RoundedCornerShape(28.dp * progress)
+                                clip = progress > 0f
+                            }
+                            .background(p.bg),
+                    ) { MissionScreen(route) }
                 }
             }
             AnimatedVisibility(
@@ -376,6 +408,7 @@ private fun MissionScreen(route: MissionRoute) {
         MissionRoute.Legal -> LegalScreen()
         MissionRoute.BecomeProvider -> BecomeProviderScreen()
         MissionRoute.Security -> SecurityScreen()
+        MissionRoute.Team -> TeamScreen()
         MissionRoute.Works -> PortfolioScreen()
         MissionRoute.About -> AboutScreen()
         is MissionRoute.OrgTeam -> OrgTeamScreen(route.orgId)
@@ -397,8 +430,18 @@ private fun MissionScreen(route: MissionRoute) {
 private fun TrackingScreen(missionId: Int) {
     val app = LocalApp.current
     val flow = LocalFlow.current
+    val haptics = LocalHapticFeedback.current
     var mission by remember { mutableStateOf<Mission?>(null) }
-    LaunchedEffect(app.revision) { mission = attempt { app.repository.mission(missionId) } }
+    // L'étape suivante s'allume d'elle-même ; l'arrivée se dit et se sent.
+    LiveRefresh(everyMs = 15_000L) {
+        val fresh = attempt { app.repository.mission(missionId) } ?: return@LiveRefresh
+        val wasAway = mission?.let { TrackStep.ON_SITE !in it.steps } ?: false
+        mission = fresh
+        if (wasAway && TrackStep.ON_SITE in fresh.steps) {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            flow.say(app.t("trackOnSiteNow", "name" to fresh.providerFirstName))
+        }
+    }
     val shown = mission ?: return FlowLoading(app.t("trackTitle"))
     val name = shown.providerFirstName
     val current = TrackStep.entries.lastOrNull { it in shown.steps }
@@ -516,13 +559,34 @@ const val SHOWCASE_CAPTURE = "showcase"
 private fun QuotesScreen(missionId: Int) {
     val app = LocalApp.current
     val flow = LocalFlow.current
+    val p = LocalPalette.current
     var mission by remember { mutableStateOf<Mission?>(null) }
     var quotes by remember { mutableStateOf(emptyList<Quote>()) }
     var showcases by remember { mutableStateOf(emptyMap<Int, ProviderShowcase>()) }
     var opened by remember { mutableStateOf<Quote?>(null) }
-    LaunchedEffect(app.revision) {
-        mission = attempt { app.repository.mission(missionId) }
-        quotes = attempt { app.repository.quotes(missionId) }.orEmpty()
+    // Devis arrivés pendant que l'écran est ouvert : ils entrent en douceur.
+    var arrived by remember { mutableStateOf(emptySet<Int>()) }
+    val haptics = LocalHapticFeedback.current
+    // Les devis arrivent au fil de l'eau : chacun prend sa place, sans tirer l'écran.
+    LiveRefresh {
+        val fresh = attempt { app.repository.mission(missionId) }
+        val read = attempt { app.repository.quotes(missionId) }
+        if (read == null) {
+            if (fresh != null) mission = fresh
+            return@LiveRefresh
+        }
+        val known = quotes.map { it.id }.toSet()
+        val new = if (mission == null) emptyList() else read.filter { it.id !in known }
+        if (fresh != null) mission = fresh
+        quotes = read
+        if (new.isNotEmpty()) {
+            arrived = arrived + new.map { it.id }
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            flow.say(
+                if (new.size == 1) app.t("quoteArrived", "name" to new.first().providerName)
+                else app.plural("quotesArrived", new.size),
+            )
+        }
         val found = quotes.mapNotNull { quote -> attempt { app.repository.providerShowcase(quote.id) }?.let { quote.id to it } }.toMap()
         showcases = found
         if (app.capture == SHOWCASE_CAPTURE && opened == null) opened = quotes.firstOrNull { it.id in found }
@@ -537,10 +601,26 @@ private fun QuotesScreen(missionId: Int) {
             Pill(PillTone.WAIT, listOfNotNull(shown.commune, shown.detail).joinToString(", "), Icons.Rounded.Place)
         }
         quotes.forEachIndexed { index, quote ->
-            QuoteCard(
-                quote, best = index == 0 && quotes.size > 1,
-                onShowcase = if (quote.id in showcases) ({ opened = quote }) else null,
-            ) { flow.push(MissionRoute.Pay(shown.id, quote.id)) }
+            key(quote.id) {
+                val entering = remember { MutableTransitionState(quote.id !in arrived).apply { targetState = true } }
+                AnimatedVisibility(entering, enter = expandVertically() + fadeIn()) {
+                    QuoteCard(
+                        quote, best = index == 0 && quotes.size > 1,
+                        onShowcase = if (quote.id in showcases) ({ opened = quote }) else null,
+                    ) { flow.push(MissionRoute.Pay(shown.id, quote.id)) }
+                }
+            }
+        }
+        if (quotes.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IllustrationImage(Illustration.DEMANDE_ENVOYEE, 200.dp)
+                Text(app.t("statusPending"), style = title(20, color = p.ink), textAlign = TextAlign.Center)
+                Text(app.t("reqSentText"), style = body(15, color = p.muted), textAlign = TextAlign.Center)
+            }
         }
         InfoNote(app.t("securedUntilDone"), icon = Icons.Rounded.VerifiedUser)
     }

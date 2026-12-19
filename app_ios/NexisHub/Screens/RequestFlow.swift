@@ -25,16 +25,38 @@ struct RequestFlowView: View {
     /// Profondeur de l'historique au premier récapitulatif : un « Modifier »
     /// y revient directement, sans repasser par les étapes déjà remplies.
     @State private var reviewDepth: Int?
+    /// Relecture du catalogue après un refus : le récapitulatif attend.
     @State private var sending = false
     @State private var failure: String?
     @State private var notice: String?
-    @State private var saved = false
+    /// Envoyée (ou transmise comme spécialité manquante) : rien à garder.
+    @State private var finished = false
+    /// Refus à expliquer en rouvrant une demande qui n'est pas partie.
+    private let refusal: String?
 
     init(item: CatalogService, onDone: @escaping () -> Void) {
         self.item = item
         self.onDone = onDone
+        refusal = nil
         _draft = State(initialValue: ServiceRequestDraft(service: item, commune: ""))
         _step = State(initialValue: item.specialties.isEmpty ? .place : .specialty)
+    }
+
+    /// Reprend une demande laissée en route ou qui n'est pas partie : elle
+    /// s'ouvre à la première étape encore à remplir (ou au récapitulatif),
+    /// avec les étapes d'avant derrière le bouton retour.
+    init(resuming draft: ServiceRequestDraft, communes: [String], refusal: String? = nil,
+         onDone: @escaping () -> Void) {
+        item = draft.service
+        self.onDone = onDone
+        self.refusal = refusal
+        _draft = State(initialValue: draft)
+        let route = Self.route(draft, communes: communes)
+        let start = Self.firstMissing(draft, communes: communes) ?? .review
+        let before = Array(route.prefix(while: { $0 != start }))
+        _step = State(initialValue: start)
+        _history = State(initialValue: before)
+        _reviewDepth = State(initialValue: start == .review ? before.count : nil)
     }
 
     var body: some View {
@@ -43,7 +65,11 @@ struct RequestFlowView: View {
             case .specialty:
                 SpecialtyStep(item: draft.service, selected: draft.specialty, notice: notice,
                               choose: chooseSpecialty, other: { go(.missingSpecialty) })
-            case .missingSpecialty: MissingSpecialtyStep(item: draft.service, onDone: onDone)
+            case .missingSpecialty: MissingSpecialtyStep(item: draft.service, onDone: {
+                finished = true
+                app.keep(nil)
+                onDone()
+            })
             case .mode: ModeStep(selected: draft.mode, choose: chooseMode)
             case .place: PlaceStep(draft: draft, done: choosePlace)
             case .describe: DescribeStep(text: $draft.description, next: {
@@ -63,7 +89,6 @@ struct RequestFlowView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { back() } label: { Image(systemName: "chevron.backward") }
                         .accessibilityLabel(app.t("back"))
-                        .disabled(sending)
                 }
             }
         }
@@ -72,13 +97,12 @@ struct RequestFlowView: View {
             if draft.commune.isEmpty, let profile = try? await app.repository.profile() {
                 draft.commune = profile.commune
             }
+            await explainRefusal()
         }
-        .alert(app.t(isDemo ? "serviceRequestSaved" : "requestSent"), isPresented: $saved) {
-            Button(app.t("ok")) { onDone() }
-        } message: {
-            Text(app.t(isDemo ? "serviceRequestSavedText" : "reqSentText"))
-        }
-        .sensoryFeedback(.success, trigger: saved)
+        // Une feuille baissée en cours de route garde la demande : l'accessoire
+        // propose ensuite de la reprendre.
+        .onChange(of: draft) { _, changed in if !finished { app.keep(changed) } }
+        .onDisappear { if !finished { app.keep(draft) } }
     }
 
     private var isDemo: Bool { app.repository is DemoRepository }
@@ -87,18 +111,37 @@ struct RequestFlowView: View {
 
     /// Première étape encore à remplir, dans l'ordre du parcours ; `nil`
     /// quand la demande peut être relue.
-    private var firstMissing: Step? {
+    private var firstMissing: Step? { Self.firstMissing(draft, communes: app.repository.communes) }
+
+    private static func firstMissing(_ draft: ServiceRequestDraft, communes: [String]) -> Step? {
         if !draft.service.specialties.isEmpty, draft.specialty == nil { return .specialty }
         if let specialty = draft.specialty {
             guard let mode = draft.mode, specialty.modes.contains(mode) else { return .mode }
         }
         let onSite = draft.effectiveMode == .onSite
-        if !app.repository.communes.contains(draft.commune) || (onSite && draft.place == nil) { return .place }
+        // À distance, aucune commune n'est demandée : celle du profil part avec la demande.
+        if onSite, !communes.contains(draft.commune) || draft.place == nil { return .place }
         if !(10...500).contains(draft.description.trimmingCharacters(in: .whitespacesAndNewlines).count) {
             return .describe
         }
         if onSite, draft.location == nil { return .address }
         return nil
+    }
+
+    /// Les étapes que cette demande traverse, dans l'ordre du parcours.
+    private static func route(_ draft: ServiceRequestDraft, communes: [String]) -> [Step] {
+        var steps: [Step] = []
+        if !draft.service.specialties.isEmpty {
+            steps.append(.specialty)
+            if (draft.specialty?.modes.count ?? 2) > 1 { steps.append(.mode) }
+        }
+        let onSite = draft.effectiveMode == .onSite
+        // À distance, aucune commune n'est demandée : celle du profil part avec la demande.
+        if onSite { steps.append(.place) }
+        steps.append(.describe)
+        if onSite { steps.append(.address) }
+        steps.append(.review)
+        return steps
     }
 
     private func go(_ next: Step) {
@@ -146,11 +189,10 @@ struct RequestFlowView: View {
             draft.place = nil
             draft.location = nil
         }
-        let needsCommune = !app.repository.communes.contains(draft.commune)
-        advance(mode == .onSite || needsCommune ? .place : .describe)
+        advance(mode == .onSite ? .place : .describe)
     }
 
-    private func choosePlace(_ place: PlaceKind?, _ commune: String) {
+    private func choosePlace(_ place: PlaceKind, _ commune: String) {
         draft.place = place
         draft.commune = commune
         advance(.describe)
@@ -183,8 +225,10 @@ struct RequestFlowView: View {
                         PictoParcours(place: place).image()
                     }
                 }
-                ReviewRow(label: app.t("commune"), value: draft.commune, edit: sending ? nil : { go(.place) }) {
-                    PictoParcours.adresse.image()
+                if onSite {
+                    ReviewRow(label: app.t("commune"), value: draft.commune, edit: sending ? nil : { go(.place) }) {
+                        PictoParcours.adresse.image()
+                    }
                 }
                 if let location = draft.location {
                     ReviewRow(label: app.t("reqLandmark"), value: location.landmark,
@@ -231,24 +275,28 @@ struct RequestFlowView: View {
         }
     }
 
+    /// La feuille se ferme tout de suite : la demande attend quelques
+    /// secondes sur le téléphone (« Annuler »), puis part au serveur.
     private func send() {
         guard draft.isComplete, !sending else { return }
-        sending = true
-        failure = nil
-        Task {
-            do {
-                // Même clé de création à chaque essai : jamais deux demandes.
-                try await app.repository.requestService(draft)
-                app.dataChanged()
-                saved = true
-            } catch let refusal as NexisRefusal where Self.specialtyRefusals.contains(refusal.code) {
-                await specialtyChanged()
-            } catch let refusal as NexisRefusal where refusal.code == "destination_outside_service_area" {
-                failure = "reqOutsideArea"
-            } catch {
-                failure = "requestNotSent"
-            }
+        finished = true
+        app.submit(draft)
+        onDone()
+    }
+
+    /// Demande rouverte après un refus : on dit pourquoi elle n'est pas
+    /// partie, ou on fait choisir de nouveau la spécialité si le catalogue a
+    /// changé. Même clé de création au prochain envoi : jamais deux demandes.
+    private func explainRefusal() async {
+        guard let refusal, failure == nil, notice == nil else { return }
+        if Self.specialtyRefusals.contains(refusal) {
+            sending = true
+            await specialtyChanged()
             sending = false
+        } else if refusal == "destination_outside_service_area" {
+            failure = "reqOutsideArea"
+        } else {
+            failure = "requestNotSent"
         }
     }
 
@@ -302,12 +350,26 @@ private struct ReviewRow<Icon: View>: View {
 
 // MARK: - Étapes
 
+/// Un exemple dans l'explication d'une question (bâtiment, façon d'intervenir).
+private struct WhyExample: Hashable {
+    let picto: PictoParcours
+    let label: String
+    let detail: String
+}
+
+/// Ce que montre le « i » d'une question : pourquoi on la pose, avec des exemples.
+private struct Why {
+    let picto: PictoParcours
+    let text: String
+    let examples: [WhyExample]
+}
+
 /// Titre d'étape, avec un « i » quand la question mérite une explication.
 private struct StepHeader: View {
     @Environment(AppModel.self) private var app
     let title: String
     var hint: String? = nil
-    var why: String? = nil
+    var why: Why? = nil
     @State private var explaining = false
 
     var body: some View {
@@ -326,11 +388,74 @@ private struct StepHeader: View {
             if let hint { Text(hint).font(.body(15)).foregroundStyle(Nexis.muted) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alert(app.t("reqWhyTitle"), isPresented: $explaining) {
-            Button(app.t("understood")) {}
-        } message: {
-            Text(why ?? "")
+        .sheet(isPresented: $explaining) {
+            if let why {
+                WhySheet(why: why) { explaining = false }
+                    .presentationDetents([.medium, .large])
+            }
         }
+    }
+}
+
+/// Feuille « Pourquoi cette question ? » : pictogramme animé au centre,
+/// explication, exemples, « J'ai compris ».
+private struct WhySheet: View {
+    @Environment(AppModel.self) private var app
+    let why: Why
+    let done: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHero { why.picto.image(size: 84) }
+                Text(app.t("reqWhyTitle")).font(.title(20)).foregroundStyle(Nexis.ink)
+                    .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                Text(why.text).font(.body(15)).foregroundStyle(Nexis.ink)
+                ForEach(why.examples, id: \.self) { example in
+                    HStack(spacing: 12) {
+                        example.picto.image(size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(example.label).font(.body(15, .semibold)).foregroundStyle(Nexis.ink)
+                            Text(example.detail).font(.body(13)).foregroundStyle(Nexis.muted)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button(action: done) { WideLabel(text: app.t("understood")) }
+                .nxProminentButton()
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+        }
+        .background(Nexis.bg)
+    }
+}
+
+/// Grand pictogramme centré en haut d'une feuille : il apparaît en
+/// rebondissant puis flotte doucement (immobile si « Réduire les animations »).
+private struct SheetHero<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewBuilder let content: () -> Content
+    @State private var shown = false
+    @State private var floating = false
+
+    var body: some View {
+        content()
+            .scaleEffect(shown ? 1 : 0.6)
+            .opacity(shown ? 1 : 0)
+            .offset(y: floating ? -3 : 3)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .onAppear {
+                guard !reduceMotion else {
+                    shown = true
+                    return
+                }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { shown = true }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true).delay(0.5)) { floating = true }
+            }
     }
 }
 
@@ -339,12 +464,21 @@ private struct RequestChoiceRow<Icon: View>: View {
     let title: String
     var subtitle: String? = nil
     var selected = false
+    /// Choix unique sur la même page : un rond qui se coche, pas de flèche
+    /// (la flèche annonce une autre page).
+    var radio = false
     @ViewBuilder let icon: () -> Icon
+
+    private var mark: String {
+        if selected { return "checkmark.circle.fill" }
+        return radio ? "circle" : "chevron.right"
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             RequestChoiceLabel(title: title, subtitle: subtitle, icon: icon)
-            Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
+            Image(systemName: mark)
+                .font(.system(size: radio ? 22 : 17))
                 .foregroundStyle(selected ? Nexis.accent : Nexis.muted)
         }
         .nxCard(padding: 14)
@@ -456,10 +590,11 @@ private struct SpecialtySheetView: View {
         if let text = specialty.sheet?.text(app.language) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 14) {
-                        SpecialiteTile(service: item.serverKey ?? item.id, specialite: specialty.code, size: 48)
-                        Text(specialty.name(app.language)).font(.title(19)).foregroundStyle(Nexis.ink)
+                    SheetHero {
+                        SpecialiteTile(service: item.serverKey ?? item.id, specialite: specialty.code, size: 84)
                     }
+                    Text(specialty.name(app.language)).font(.title(20)).foregroundStyle(Nexis.ink)
+                        .frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     Text(text.description).font(.body(15)).foregroundStyle(Nexis.ink)
                     SheetList(title: app.t("sheetIncluded"), lines: text.included,
                               systemImage: "checkmark", tint: Nexis.ok)
@@ -509,7 +644,14 @@ private struct ModeStep: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                StepHeader(title: app.t("reqModeTitle"), why: app.t("reqModeWhy")).padding(.bottom, 6)
+                StepHeader(title: app.t("reqModeTitle"), why: Why(
+                    picto: PictoParcours(mode: .onSite), text: app.t("reqModeWhy"),
+                    examples: InterventionMode.allCases.map { mode in
+                        WhyExample(picto: PictoParcours(mode: mode),
+                                   label: app.t(mode == .onSite ? "reqModeOnSite" : "reqModeRemote"),
+                                   detail: app.t(mode == .onSite ? "reqModeOnSiteSub" : "reqModeRemoteSub"))
+                    }
+                )).padding(.bottom, 6)
                 ForEach(InterventionMode.allCases, id: \.self) { mode in
                     Button { choose(mode) } label: {
                         RequestChoiceRow(title: app.t(mode == .onSite ? "reqModeOnSite" : "reqModeRemote"),
@@ -526,63 +668,66 @@ private struct ModeStep: View {
     }
 }
 
-/// Bâtiment et commune sur le même écran. À distance, seule la commune est
-/// demandée (et seulement si le profil n'en donne pas).
+/// Bâtiment et commune sur le même écran (sur place seulement).
 private struct PlaceStep: View {
     @Environment(AppModel.self) private var app
     let draft: ServiceRequestDraft
-    let done: (PlaceKind?, String) -> Void
+    let done: (PlaceKind, String) -> Void
     @State private var place: PlaceKind?
     @State private var commune: String?
 
-    init(draft: ServiceRequestDraft, done: @escaping (PlaceKind?, String) -> Void) {
+    init(draft: ServiceRequestDraft, done: @escaping (PlaceKind, String) -> Void) {
         self.draft = draft
         self.done = done
         _place = State(initialValue: draft.place)
         _commune = State(initialValue: draft.commune.isEmpty ? nil : draft.commune)
     }
 
-    private var onSite: Bool { draft.effectiveMode == .onSite }
     private var chosenCommune: String? { commune.flatMap { app.repository.communes.contains($0) ? $0 : nil } }
+
+    private var why: Why {
+        Why(picto: .adresse, text: app.t("reqPlaceWhy"), examples: PlaceKind.requestable.map {
+            WhyExample(picto: PictoParcours(place: $0), label: app.t($0.textKey), detail: app.t($0.textKey + "Sub"))
+        })
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if onSite {
-                    StepHeader(title: app.t("reqPlaceTitle"), why: app.t("reqPlaceWhy")).padding(.bottom, 6)
-                    ForEach(PlaceKind.requestable, id: \.self) { kind in
-                        Button { place = kind } label: {
-                            RequestChoiceRow(title: app.t(kind.textKey), subtitle: app.t(kind.textKey + "Sub"),
-                                      selected: kind == place) {
-                                PictoParcours(place: kind).image(size: 44)
-                            }
+                StepHeader(title: app.t("reqPlaceTitle"), why: why).padding(.bottom, 6)
+                ForEach(PlaceKind.requestable, id: \.self) { kind in
+                    Button { place = kind } label: {
+                        RequestChoiceRow(title: app.t(kind.textKey), subtitle: app.t(kind.textKey + "Sub"),
+                                         selected: kind == place, radio: true) {
+                            PictoParcours(place: kind).image(size: 44)
                         }
-                        .buttonStyle(.plain)
                     }
-                    Text(app.t("reqCommuneQuestion")).font(.title(18)).foregroundStyle(Nexis.ink)
-                        .padding(.top, 8)
-                } else {
-                    StepHeader(title: app.t("reqCommuneQuestion")).padding(.bottom, 6)
+                    .buttonStyle(.plain)
                 }
-                Picker(app.t("commune"), selection: $commune) {
-                    Text(app.t("commune")).tag(String?.none)
-                    ForEach(app.repository.communes, id: \.self) { item in
-                        Text(item).tag(String?.some(item))
+                Text(app.t("reqCommuneQuestion")).font(.title(18)).foregroundStyle(Nexis.ink)
+                    .padding(.top, 8)
+                HStack {
+                    Text(app.t("commune")).font(.body(16)).foregroundStyle(Nexis.muted)
+                    Spacer(minLength: 8)
+                    Picker(app.t("commune"), selection: $commune) {
+                        Text(app.t("reqChooseCommune")).tag(String?.none)
+                        ForEach(app.repository.communes, id: \.self) { item in
+                            Text(item).tag(String?.some(item))
+                        }
                     }
+                    .pickerStyle(.menu)
                 }
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .nxCard(padding: 14)
             }
             .padding(18)
         }
         .safeAreaInset(edge: .bottom) {
             Button {
-                guard let chosenCommune, !onSite || place != nil else { return }
-                done(onSite ? place : nil, chosenCommune)
+                guard let chosenCommune, let place else { return }
+                done(place, chosenCommune)
             } label: { WideLabel(text: app.t("nextStep")) }
                 .nxProminentButton()
-                .disabled(chosenCommune == nil || (onSite && place == nil))
+                .disabled(chosenCommune == nil || place == nil)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
         }
