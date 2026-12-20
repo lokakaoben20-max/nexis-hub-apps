@@ -38,6 +38,10 @@ interface NexisRepository {
     /** Reprend la session gardée sur ce téléphone. Vrai si elle est valable. */
     suspend fun restoreSession(): Boolean
 
+    /** Fait vérifier ce téléphone par Google ou Apple, si besoin (jamais en
+     * démonstration). Ne lève pas : sans réseau, on réessaiera plus tard. */
+    suspend fun verifyDevice() = Unit
+
     /** Demande au serveur d'envoyer le code de connexion par ce canal. Le
      * lien rendu ouvre Telegram ou WhatsApp, où la personne reçoit le code ;
      * `null` quand il n'y a rien à ouvrir. */
@@ -62,8 +66,12 @@ interface NexisRepository {
     suspend fun missions(): List<Mission>
     suspend fun movements(): List<Movement>
 
-    /** Les notifications de la personne, les plus récentes d'abord. */
-    suspend fun notifications(): List<AppNotification>
+    /** Une page de la cloche, les plus récentes d'abord. `before` : le
+     * `nextBefore` de la page précédente (null pour la première). */
+    suspend fun notifications(before: Int? = null): NotificationPage
+
+    /** Marque une notification comme lue ; sans effet si elle l'est déjà. */
+    suspend fun markNotificationRead(id: Int): AppNotification
 
     /** Le catalogue des services, dans l'ordre voulu par le serveur. */
     suspend fun serviceCatalog(): List<CatalogService>
@@ -93,6 +101,33 @@ interface NexisRepository {
     /** Coupe un autre téléphone, pour toujours : il devra se reconnecter par
      * code. Ce téléphone-ci se déconnecte par « Se déconnecter ». */
     suspend fun signOutDevice(id: Int)
+
+    // --- Espace équipe (admins NexisHub) ---
+
+    /** Vrai pour un admin NexisHub : le profil montre l'Espace équipe. */
+    suspend fun isTeamMember(): Boolean = false
+
+    /** Code scanné : l'ordinateur qui demande la console. Rien n'est accordé. */
+    suspend fun lookConsoleLogin(code: ConsoleCode): ConsoleLoginRequest = throw NexisRefusal("not_available")
+
+    /** Après le code NexisHub ou l'empreinte : la console s'ouvre sur l'ordinateur. */
+    suspend fun approveConsoleLogin(code: ConsoleCode): Unit = throw NexisRefusal("not_available")
+
+    suspend fun refuseConsoleLogin(code: ConsoleCode): Unit = throw NexisRefusal("not_available")
+
+    suspend fun consoleComputers(): List<ConsoleComputer> = emptyList()
+
+    suspend fun closeConsole(id: Int): Unit = throw NexisRefusal("not_available")
+
+    /** Décisions préparées sur l'ordinateur qui attendent ce téléphone. */
+    suspend fun teamConfirmations(): List<TeamConfirmation> = emptyList()
+
+    /** Le nombre choisi, après le code NexisHub ou l'empreinte. Un mauvais
+     * nombre refuse la décision et déconnecte l'ordinateur (`wrong_number`). */
+    suspend fun confirmTeamDecision(id: String, number: Int): TeamOutcome = throw NexisRefusal("not_available")
+
+    /** « Refuser, ce n'est pas moi » : l'ordinateur est déconnecté. */
+    suspend fun refuseTeamDecision(id: String): Unit = throw NexisRefusal("not_available")
 
     /** Les documents en vigueur pour les rôles de la personne. */
     suspend fun legalDocuments(): List<LegalDocument>
@@ -232,8 +267,14 @@ enum class AppFeature {
     /** Espaces entreprise. */
     ORGANIZATIONS,
 
-    /** Notifications et leurs réglages, aide et litiges. */
+    /** La cloche de l'accueil : les notifications de la personne. */
+    BELL,
+
+    /** Réglages des notifications du téléphone (push). */
     NOTIFICATIONS,
+
+    /** Aide et litiges. */
+    HELP,
 }
 
 /** Données FICTIVES de l'aperçu, reprises de l'app Flutter
@@ -409,8 +450,14 @@ class DemoRepository(
         )
     }
 
+    /** Captures de la CI : compte sans mission, ou demande sans devis encore. */
+    private var demoNoMissions = false
+    private var demoNoProviderWork = false
+    private var demoNoQuotes = false
+
     override suspend fun missions(): List<Mission> =
-        requested[activePhone].orEmpty().map(::festivalView) + if (isSample) sampleMissions.toList() else emptyList()
+        if (demoNoMissions) emptyList()
+        else requested[activePhone].orEmpty().map(::festivalView) + if (isSample) sampleMissions.toList() else emptyList()
 
     // --- Parcours de démonstration (festival) ---
     // Une demande faite dans l'app reçoit seule trois devis, puis, une fois payée,
@@ -485,9 +532,10 @@ class DemoRepository(
         nextRequestId = 1000
     }
 
-    /** Démonstration : aucune notification. La liste se remplira quand
-     * l'app sera branchée au serveur. */
-    override suspend fun notifications(): List<AppNotification> = emptyList()
+    /** Démonstration : aucune notification (la cloche vient du serveur). */
+    override suspend fun notifications(before: Int?): NotificationPage = NotificationPage.EMPTY
+
+    override suspend fun markNotificationRead(id: Int): AppNotification = throw NexisRefusal("notification_not_found")
 
     override suspend fun movements(): List<Movement> = if (!isSample) emptyList() else sampleMovements.toList()
 
@@ -689,6 +737,7 @@ class DemoRepository(
         missions().firstOrNull { it.id == id } ?: throw NexisRefusal("mission_not_found")
 
     override suspend fun quotes(missionId: Int): List<Quote> {
+        if (demoNoQuotes) return emptyList()
         if (isFestival(missionId)) {
             val mission = mission(missionId)
             if (mission.status != MissionStatus.PENDING) return festivalQuotes(mission).sortedByDescending { it.rating }
@@ -830,7 +879,9 @@ class DemoRepository(
         val securedFrancs = jobs.filter { ProviderStep.FINISHED !in it.steps && it.amount.currency == Currency.CDF }
             .sumOf { it.amount.minorUnits }
         return ProviderHome(inService, listOf("Limete", "Gombe"), Money(120_000, Currency.CDF),
-            Money(securedFrancs, Currency.CDF), requests.toList(), jobs.toList())
+            Money(securedFrancs, Currency.CDF),
+            if (demoNoProviderWork) emptyList() else requests.toList(),
+            if (demoNoProviderWork) emptyList() else jobs.toList())
     }
 
     override suspend fun setInService(value: Boolean) { inService = value }
@@ -1085,6 +1136,9 @@ class DemoRepository(
     /** Captures de la CI : l'état de départ d'un écran entreprise. */
     fun demoPreset(capture: String) {
         when (capture) {
+            "missions-empty" -> demoNoMissions = true
+            "provider-empty" -> demoNoProviderWork = true
+            "quotes-empty" -> demoNoQuotes = true
             "org-accountant" -> setOrgs(demoOrg(OrgRole.ACCOUNTANT))
             "org-worker" -> setOrgs(demoOrg(OrgRole.WORKER))
             "org-pending" -> setOrgs(demoRequest(OrgStatus.REVIEWING))

@@ -40,13 +40,19 @@ protocol NexisRepository: AnyObject {
                         commune: String, acceptedTermsVersion: Date?) async throws
     /// Ferme la session de ce téléphone (serveur compris).
     func signOut() async
+    /// Fait vérifier ce téléphone par Apple, si besoin (jamais en
+    /// démonstration). Ne lève pas : sans réseau, on réessaiera plus tard.
+    func verifyDevice() async
 
     func profile() async throws -> Profile
     func wallet() async throws -> Wallet
     func missions() async throws -> [Mission]
     func movements() async throws -> [Movement]
-    /// Les notifications de la personne, les plus récentes d'abord.
-    func notifications() async throws -> [AppNotification]
+    /// Une page de la cloche, les plus récentes d'abord. `before` : le
+    /// `nextBefore` de la page précédente (nil pour la première).
+    func notifications(before: Int?) async throws -> NotificationPage
+    /// Marque une notification comme lue ; sans effet si elle l'est déjà.
+    func markNotificationRead(id: Int) async throws -> AppNotification
     /// Le catalogue des services, dans l'ordre voulu par le serveur.
     func serviceCatalog() async throws -> [CatalogService]
     /// Crée une mission en attente de devis : spécialité, mode, type de lieu
@@ -70,6 +76,26 @@ protocol NexisRepository: AnyObject {
     /// Coupe un autre téléphone, pour toujours : il devra se reconnecter par
     /// code. Ce téléphone-ci se déconnecte par « Se déconnecter ».
     func signOutDevice(id: Int) async throws
+
+    // --- Espace équipe (admins NexisHub) ---
+
+    /// Vrai pour un admin NexisHub : le profil montre l'Espace équipe.
+    func isTeamMember() async -> Bool
+    /// Code scanné : l'ordinateur qui demande la console. Rien n'est accordé.
+    func lookConsoleLogin(_ code: ConsoleCode) async throws -> ConsoleLoginRequest
+    /// Après le code NexisHub ou Face ID : la console s'ouvre sur l'ordinateur.
+    func approveConsoleLogin(_ code: ConsoleCode) async throws
+    func refuseConsoleLogin(_ code: ConsoleCode) async throws
+    func consoleComputers() async throws -> [ConsoleComputer]
+    func closeConsole(id: Int) async throws
+    /// Décisions préparées sur l'ordinateur qui attendent ce téléphone.
+    func teamConfirmations() async throws -> [TeamConfirmation]
+    /// Le nombre choisi, après le code NexisHub ou Face ID. Un mauvais nombre
+    /// refuse la décision et déconnecte l'ordinateur (`wrong_number`).
+    func confirmTeamDecision(id: String, number: Int) async throws -> TeamOutcome
+    /// « Refuser, ce n'est pas moi » : l'ordinateur est déconnecté.
+    func refuseTeamDecision(id: String) async throws
+
     /// Les documents en vigueur pour les rôles de la personne.
     func legalDocuments() async throws -> [LegalDocument]
     func legalText(_ key: LegalDocumentKey) async throws -> LegalText
@@ -195,8 +221,27 @@ enum AppFeature: CaseIterable, Hashable {
     case provider
     /// Espaces entreprise.
     case organizations
-    /// Notifications et leurs réglages, aide et litiges.
+    /// La cloche de l'accueil : les notifications de la personne.
+    case bell
+    /// Réglages des notifications du téléphone (push : après le compte Apple Developer).
     case notifications
+    /// Aide et litiges.
+    case help
+}
+
+extension NexisRepository {
+    func verifyDevice() async {}
+
+    // Espace équipe : seulement sur le vrai serveur, jamais en démonstration.
+    func isTeamMember() async -> Bool { false }
+    func lookConsoleLogin(_ code: ConsoleCode) async throws -> ConsoleLoginRequest { throw NexisRefusal(code: "not_available") }
+    func approveConsoleLogin(_ code: ConsoleCode) async throws { throw NexisRefusal(code: "not_available") }
+    func refuseConsoleLogin(_ code: ConsoleCode) async throws { throw NexisRefusal(code: "not_available") }
+    func consoleComputers() async throws -> [ConsoleComputer] { [] }
+    func closeConsole(id: Int) async throws { throw NexisRefusal(code: "not_available") }
+    func teamConfirmations() async throws -> [TeamConfirmation] { [] }
+    func confirmTeamDecision(id: String, number: Int) async throws -> TeamOutcome { throw NexisRefusal(code: "not_available") }
+    func refuseTeamDecision(id: String) async throws { throw NexisRefusal(code: "not_available") }
 }
 
 /// Données FICTIVES de l'aperçu, reprises de l'app Flutter
@@ -378,13 +423,22 @@ final class DemoRepository: NexisRepository {
         ],
     ]
 
+    /// Captures de la CI : compte sans mission, ou demande sans devis encore.
+    private var demoNoMissions = false
+    private var demoNoProviderWork = false
+    private var demoNoQuotes = false
+
     func missions() async throws -> [Mission] {
-        (requested[activePhone] ?? []) + (isSample ? sampleMissions : [])
+        if demoNoMissions { return [] }
+        return (requested[activePhone] ?? []) + (isSample ? sampleMissions : [])
     }
 
-    /// Démonstration : aucune notification. La liste se remplira quand
-    /// l'app sera branchée au serveur.
-    func notifications() async throws -> [AppNotification] { [] }
+    /// Démonstration : aucune notification (la cloche vient du serveur).
+    func notifications(before: Int?) async throws -> NotificationPage { .empty }
+
+    func markNotificationRead(id: Int) async throws -> AppNotification {
+        throw NexisRefusal(code: "notification_not_found")
+    }
 
     func movements() async throws -> [Movement] {
         isSample ? sampleMovements : []
@@ -623,7 +677,8 @@ final class DemoRepository: NexisRepository {
     }
 
     func quotes(missionId: Int) async throws -> [Quote] {
-        (quotesByMission[missionId] ?? []).sorted { $0.rating > $1.rating }
+        if demoNoQuotes { return [] }
+        return (quotesByMission[missionId] ?? []).sorted { $0.rating > $1.rating }
     }
 
     func providerShowcase(quoteId: Int) async throws -> ProviderShowcase? {
@@ -748,7 +803,8 @@ final class DemoRepository: NexisRepository {
             .reduce(0) { $0 + $1.amount.minorUnits }
         return ProviderHome(inService: inService, communes: ["Limete", "Gombe"],
                             available: Money(120_000, .cdf), secured: Money(securedFrancs, .cdf),
-                            requests: requests, jobs: jobs)
+                            requests: demoNoProviderWork ? [] : requests,
+                            jobs: demoNoProviderWork ? [] : jobs)
     }
 
     func setInService(_ value: Bool) async throws { inService = value }
@@ -1080,6 +1136,9 @@ final class DemoRepository: NexisRepository {
                                     providerStatus: nil, termsVersion: sampleProfile.termsVersion)
         }
         switch capture {
+        case "missions-empty": demoNoMissions = true
+        case "provider-empty": demoNoProviderWork = true
+        case "quotes-empty": demoNoQuotes = true
         case "org-pending": orgs = [demoOrg(role: .representative, status: .reviewing)]
         case "org-correction": orgs = [demoOrg(role: .representative, status: .correction)]
         case "org-approved": orgs = [demoOrg(role: .representative, status: .open, numbers: false)]

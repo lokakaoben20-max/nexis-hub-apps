@@ -766,6 +766,10 @@
   "notifOffSub": "Vous ne serez pas prévenu des devis, de l'arrivée du prestataire ni des paiements.",
   "notifAllow": "Autoriser les notifications",
   "notifOpenSettings": "Ouvrir les réglages",
+  "notifChannelMissions": "Missions et argent",
+  "noNotifications": "Aucune notification pour l'instant. Vous serez prévenu ici des devis, des missions et de votre argent.",
+  "notificationsLoadFailed": "Impossible de charger les notifications. Vérifiez votre connexion.",
+  "notificationUnread": "Non lue",
   "notifWhatTitle": "Ce que NexisHub vous envoie",
   "notifQuotes": "Devis reçus et réponses",
   "notifMission": "Départ, arrivée et fin de mission",
@@ -1438,5 +1442,188 @@
   "reqOtherTitle": "Votre besoin n'est pas dans la liste ?",
   "reqOtherIntro": "Dites-nous ce qu'il vous faut. L'équipe NexisHub lit votre message et revient vers vous.",
   "reqMissingSend": "Envoyer à l'équipe NexisHub",
-  "reqSpecialtyChanged": "Cette prestation vient d'être mise à jour. Relisez-la et choisissez de nouveau : le reste de votre demande est gardé, rien n'a été envoyé."
+  "reqSpecialtyChanged": "Cette prestation vient d'être mise à jour. Relisez-la et choisissez de nouveau : le reste de votre demande est gardé, rien n'a été envoyé.",
+  "reqChooseCommune": "Choisir une commune",
+  "reqResumeKept": "Reprendre ma demande de {service}",
+  "@reqResumeKept": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "reqKeptTitle": "Votre demande de {service}",
+  "@reqKeptTitle": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "reqKeptHint": "Gardée sur ce téléphone, pas encore envoyée.",
+  "reqKeptResume": "Reprendre",
+  "reqKeptDelete": "Effacer cette demande",
+  "reqSendingIn": "Part dans {seconds} s",
+  "@reqSendingIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "reqSending": "Envoi en cours…",
+  "searchMatchSpecialty": "« {name} »",
+  "@searchMatchSpecialty": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "missionOpen": "Ouvrir",
+  "quoteArrived": "Nouveau devis de {name}",
+  "@quoteArrived": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "quotesArrived": "{count} nouveaux devis",
+  "@quotesArrived": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackOnSiteNow": "{name} est sur place",
+  "@trackOnSiteNow": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamSpace": "Espace équipe",
+  "teamSpaceSub": "Console sur l'ordinateur, décisions à confirmer",
+  "teamWaiting": "À confirmer",
+  "teamNothingWaiting": "Aucune décision n'attend ce téléphone.",
+  "teamConnect": "Connecter un ordinateur",
+  "teamConnectHint": "Ouvrez la console sur l'ordinateur, puis scannez le code affiché.",
+  "teamComputers": "Ordinateurs connectés",
+  "teamNoComputer": "Aucun ordinateur connecté.",
+  "teamComputerUntil": "Se ferme à {time}",
+  "@teamComputerUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "teamConfirmsHere": "Ses décisions se confirment sur ce téléphone",
+  "teamConfirmsElsewhere": "Ses décisions se confirment sur un autre téléphone",
+  "teamDisconnect": "Déconnecter",
+  "teamDisconnected": "Ordinateur déconnecté.",
+  "teamLinkTitle": "Connecter cet ordinateur à la console ?",
+  "teamLinkBrowser": "Navigateur",
+  "teamLinkDuration": "Durée",
+  "teamLinkHours": "{hours} heures au plus",
+  "@teamLinkHours": {
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      }
+    }
+  },
+  "teamLinkText": "L'ordinateur pourra lire et préparer les décisions. Chaque envoi d'argent vous sera encore demandé ici.",
+  "teamLinkConfirm": "Connecter",
+  "teamLinkGate": "Connecter l'ordinateur à la console",
+  "teamLinked": "Ordinateur connecté. Continuez sur l'ordinateur.",
+  "teamScanWrong": "Ce code n'est pas celui de la console NexisHub.",
+  "teamLinkExpired": "Ce code a expiré. Affichez-en un nouveau sur l'ordinateur.",
+  "teamFromConsole": "Demande de la console d'équipe",
+  "teamWhichNumber": "Quel nombre voyez-vous sur l'ordinateur ?",
+  "teamNotThere": "Si vous n'êtes pas devant l'ordinateur en ce moment, refusez : quelqu'un d'autre essaie peut-être.",
+  "teamConfirm": "Confirmer",
+  "teamPickNumber": "Choisissez d'abord le nombre.",
+  "teamRefuse": "Refuser, ce n'est pas moi",
+  "teamConfirmGate": "Confirmer la décision de la console",
+  "teamDone": "Confirmé. C'est fait.",
+  "teamFailed": "La décision n'a pas pu se faire. L'ordinateur en donne la raison.",
+  "teamRefused": "Refusé. L'ordinateur a été déconnecté.",
+  "teamWrongNumber": "Ce n'était pas le bon nombre. Par sécurité, l'ordinateur a été déconnecté.",
+  "teamExpired": "Le temps est écoulé. Recommencez depuis l'ordinateur.",
+  "teamNotVerified": "Ce téléphone attend encore sa vérification par Google ou Apple. Réessayez dans un moment.",
+  "teamNewDevice": "Ce téléphone vient d'être ajouté : il ne peut pas encore confirmer d'argent (72 heures).",
+  "teamUnavailable": "Cette décision n'est plus possible : l'élément a changé.",
+  "teamPayoutApprove": "Valider le retrait de {name} ?",
+  "@teamPayoutApprove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamPayoutReject": "Refuser le retrait de {name} ?",
+  "@teamPayoutReject": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamDisputeRefund": "Rembourser {name} ?",
+  "@teamDisputeRefund": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamDisputeRelease": "Payer {name} ?",
+  "@teamDisputeRelease": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamDisputeSplit": "Partager la mission {mission} ?",
+  "@teamDisputeSplit": {
+    "placeholders": {
+      "mission": {
+        "type": "String"
+      }
+    }
+  },
+  "teamMismatchWallet": "Mettre l'argent sur le portefeuille de {name} ?",
+  "@teamMismatchWallet": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamMismatchPay": "Payer la mission {mission} avec cet argent ?",
+  "@teamMismatchPay": {
+    "placeholders": {
+      "mission": {
+        "type": "String"
+      }
+    }
+  },
+  "teamSwitchOpenCollections": "Rouvrir les encaissements ?",
+  "teamSwitchOpenPayouts": "Rouvrir les versements ?",
+  "teamRowSend": "Envoyer",
+  "teamRowTo": "Vers",
+  "teamRowFrom": "Depuis",
+  "teamRowReason": "Raison",
+  "teamRowClient": "Client",
+  "teamRowProvider": "Prestataire",
+  "teamRowPaid": "Payé par le client",
+  "teamRowShare": "Part du prestataire",
+  "teamRowAsked": "Demandé",
+  "teamRowReceived": "Reçu",
+  "teamRowMission": "Mission"
 }

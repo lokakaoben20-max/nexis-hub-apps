@@ -25,6 +25,36 @@ android {
         require(apiBaseUrl.isEmpty() || apiBaseUrl.startsWith("https://")) { "NEXIS_API_BASE_URL doit commencer par https://" }
         require(!apiBaseUrl.contains('"') && !apiBaseUrl.contains('\\')) { "NEXIS_API_BASE_URL invalide" }
         buildConfigField("String", "NEXIS_API_BASE_URL", "\"$apiBaseUrl\"")
+        // Numéro du projet Google Cloud relié à l'app dans la Play Console,
+        // pour Play Integrity (vérification du téléphone par Google). 0 :
+        // celui que Google Play connaît déjà pour l'app.
+        val cloudProject = (System.getenv("NEXIS_CLOUD_PROJECT_NUMBER") ?: "").trim().ifEmpty { "0" }
+        require(cloudProject.all(Char::isDigit)) { "NEXIS_CLOUD_PROJECT_NUMBER : des chiffres seulement" }
+        buildConfigField("long", "NEXIS_CLOUD_PROJECT_NUMBER", "${cloudProject}L")
+        // Notifications push (Firebase Cloud Messaging) : les valeurs du
+        // fichier google-services.json du projet Firebase, données par la CI
+        // (secrets GitHub), jamais écrites dans le dépôt. Toutes ou aucune :
+        // sans elles, l'app se construit sans push et ses réglages de
+        // notifications restent masqués en mode serveur.
+        val firebase = listOf(
+            "NEXIS_FIREBASE_APP_ID" to Regex("""1:\d+:android:[0-9a-f]+"""),
+            "NEXIS_FIREBASE_API_KEY" to Regex("""[A-Za-z0-9_\-]{20,80}"""),
+            "NEXIS_FIREBASE_PROJECT_ID" to Regex("""[a-z][a-z0-9\-]{3,40}"""),
+            "NEXIS_FIREBASE_SENDER_ID" to Regex("""\d{6,20}"""),
+        ).map { (name, pattern) ->
+            val value = (System.getenv(name) ?: "").trim()
+            require(value.isEmpty() || pattern.matches(value)) { "$name invalide" }
+            name to value
+        }
+        require(firebase.all { it.second.isEmpty() } || firebase.none { it.second.isEmpty() }) {
+            "NEXIS_FIREBASE_* : les quatre valeurs ou aucune"
+        }
+        firebase.forEach { (name, value) -> buildConfigField("String", name, "\"$value\"") }
+        // Environnement des jetons, le même que celui du serveur visé : « test »
+        // (serveurs de test) ou « production ». Le serveur refuse l'autre.
+        val pushEnvironment = (System.getenv("NEXIS_PUSH_ENVIRONMENT") ?: "").trim().ifEmpty { "test" }
+        require(pushEnvironment in setOf("test", "production")) { "NEXIS_PUSH_ENVIRONMENT : test ou production" }
+        buildConfigField("String", "NEXIS_PUSH_ENVIRONMENT", "\"$pushEnvironment\"")
     }
 
     // Clé de signature fixe de Nexis Hub, fournie par la CI (secrets GitHub).
@@ -98,6 +128,17 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-video:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
+    // Vérification du téléphone et de l'app par Google, exigée par le serveur
+    // pour toute sortie d'argent (backend/app/attestation.py).
+    implementation("com.google.android.play:integrity:1.4.0")
+    // Espace équipe : lecture du code de la console d'équipe, par l'écran de
+    // Google Play (aucune autorisation caméra demandée par l'app).
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Notifications push : Firebase Cloud Messaging seul (ni Analytics ni
+    // autre service Firebase). Configuré dans le code (NexisApplication), sans
+    // le module google-services.
+    implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
+    implementation("com.google.firebase:firebase-messaging")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

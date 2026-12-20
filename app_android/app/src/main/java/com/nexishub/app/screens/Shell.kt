@@ -32,7 +32,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.nexishub.app.data.ProviderStatus
 import com.nexishub.app.data.AppFeature
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.stateDescription
+import com.nexishub.app.data.NexisRefusal
 import com.nexishub.app.data.AppNotification
+import com.nexishub.app.data.NotificationPage
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -77,6 +82,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.nexishub.app.push.syncPush
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +106,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nexishub.app.AppModel
+import com.nexishub.app.ui.Illustration
+import com.nexishub.app.ui.IllustrationImage
+import com.nexishub.app.ui.rememberReduceMotion
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.key
+import androidx.compose.animation.animateContentSize
+import com.nexishub.app.data.OutgoingRequest
+import com.nexishub.app.data.RequestLocation
+import com.nexishub.app.data.PlaceKind
+import com.nexishub.app.data.ServiceRequestDraft
+import com.nexishub.app.data.RequestResumption
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.nexishub.app.Capture
 import com.nexishub.app.LocalApp
 import com.nexishub.app.data.Currency
@@ -114,7 +148,6 @@ import com.nexishub.app.ui.InfoNote
 import com.nexishub.app.ui.ComingSoonContent
 import com.nexishub.app.ui.InitialsAvatar
 import com.nexishub.app.ui.LocalPalette
-import com.nexishub.app.ui.MissionRow
 import com.nexishub.app.ui.Nexis
 import com.nexishub.app.ui.NexisPalette
 import com.nexishub.app.ui.PrimaryButton
@@ -133,13 +166,48 @@ fun Shell(start: Capture?) {
     val app = LocalApp.current
     val p = LocalPalette.current
     var tab by rememberSaveable { mutableIntStateOf(start?.tab ?: 0) }
-    var picking by remember { mutableStateOf(start?.picker == true) }
     var comingSoon by remember { mutableStateOf<String?>(null) }
     val flow = remember { MissionFlow() }
-    // Captures de la CI : l'espace et l'écran de mission demandés.
+    // Captures de la CI : l'espace, la feuille et l'écran de mission demandés.
     LaunchedEffect(Unit) {
         if (start?.provider == true) app.providerSpace = true
+        if (start == Capture.PROVIDER_EMPTY) {
+            // Le changement d'espace ramène à l'accueil : on attend qu'il soit fait.
+            kotlinx.coroutines.delay(600)
+            app.requestedTab = 1
+        }
         MissionRoute.forCapture(app.capture)?.let { flow.path.addAll(it) }
+        when (start) {
+            Capture.OUTGOING -> captureDraft(app)?.let { app.holdOutgoingForCapture(it) }
+            Capture.KEPT, Capture.SERVICES_KEPT -> captureDraft(app)?.let { app.keep(it) }
+            else -> Unit
+        }
+        if (start?.picker == true) app.pickService()
+    }
+    // Notifications push : le serveur a le jeton de ce téléphone tant que la
+    // personne est connectée et que le téléphone les affiche ; vérifié à
+    // l'ouverture et à chaque retour dans l'app (réglages changés).
+    if (app.capture == null) {
+        val pushContext = LocalContext.current
+        LaunchedEffect(Unit) { syncPush(pushContext, force = true) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val pushScope = rememberCoroutineScope()
+        DisposableEffect(lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) pushScope.launch { syncPush(pushContext) }
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+    }
+    // La demande qui part, puis celle qui arrive au serveur, se sentent.
+    val haptics = LocalHapticFeedback.current
+    val outgoingKey = app.outgoing?.draft?.creationKey
+    LaunchedEffect(outgoingKey) { if (outgoingKey != null) haptics.performHapticFeedback(HapticFeedbackType.VirtualKey) }
+    var deliveriesFelt by remember { mutableIntStateOf(app.deliveries) }
+    LaunchedEffect(app.deliveries) {
+        if (app.deliveries > deliveriesFelt) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        deliveriesFelt = app.deliveries
     }
     // Changer d'espace ramène à son accueil.
     var shownSpace by remember { mutableStateOf(app.providerSpace to app.orgSpaceId) }
@@ -164,6 +232,8 @@ fun Shell(start: Capture?) {
     // Côté prestataire, rien à demander : pas de bouton « + ». Sans demandes
     // branchées, l'accueil ouvre seulement le catalogue.
     val showFab = tab <= 1 && !app.providerSpace && app.orgSpaceId == null && app.has(AppFeature.REQUESTS)
+    // Une demande laissée en route se reprend du même bouton, ouvert.
+    val kept = app.keptRequest
     // « Demander un service » reste un « + » compact. Il s'ouvre quelques
     // secondes pour se présenter : de temps en temps quand la personne a déjà
     // des missions (sinon la carte de l'accueil porte déjà ce bouton), et dès
@@ -218,11 +288,18 @@ fun Shell(start: Capture?) {
             },
             floatingActionButton = {
                 if (showFab) {
+                    val label = kept?.let { app.t("reqResumeKept", "service" to it.serviceName(app.language)) }
+                        ?: app.t("requestService")
                     ExtendedFloatingActionButton(
-                        onClick = { picking = true },
-                        expanded = fabOpen,
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = if (fabOpen) null else app.t("requestService")) },
-                        text = { Text(app.t("requestService"), style = body(15, FontWeight.SemiBold)) },
+                        onClick = { app.pickService(kept?.let { RequestResumption.Kept(it) }) },
+                        expanded = fabOpen || kept != null,
+                        icon = {
+                            Icon(
+                                if (kept != null) Icons.AutoMirrored.Rounded.Redo else Icons.Rounded.Add,
+                                contentDescription = if (fabOpen || kept != null) null else label,
+                            )
+                        },
+                        text = { Text(label, style = body(15, FontWeight.SemiBold), maxLines = 1) },
                         containerColor = Nexis.brand,
                         contentColor = Color.White,
                         shape = RoundedCornerShape(20.dp),
@@ -247,7 +324,7 @@ fun Shell(start: Capture?) {
                     orgId != null -> OrgProfileTab(orgId)
                     tab == 0 && app.providerSpace -> ProviderHomeTab(onTab = { tab = it })
                     tab == 0 -> HomeTab(
-                        onPick = { picking = true }, onTab = { tab = it }, onComingSoon = { comingSoon = it },
+                        onPick = { app.pickService() }, onTab = { tab = it }, onComingSoon = { comingSoon = it },
                         onMissions = { hasMissions = it },
                     )
                     tab == 1 && app.providerSpace -> ProviderMissionsTab()
@@ -258,9 +335,9 @@ fun Shell(start: Capture?) {
             }
         }
     }
-    if (picking) {
-        ServicePickerSheet(onDismiss = { picking = false }, onRequested = {
-            picking = false
+    if (app.pickingService) {
+        ServicePickerSheet(onDismiss = { app.pickingService = false }, onRequested = {
+            app.pickingService = false
             if (shown(1)) tab = 1
         })
     }
@@ -295,6 +372,17 @@ class ConfusedTapDetector(private val taps: Int = 3, private val windowMs: Long 
     }
 }
 
+/** Captures de la CI : une demande de plomberie prête à partir. */
+private suspend fun captureDraft(app: AppModel): ServiceRequestDraft? {
+    val item = attempt { app.repository.serviceCatalog() }?.firstOrNull { it.specialties.isNotEmpty() } ?: return null
+    val specialty = item.specialties.first()
+    return ServiceRequestDraft(
+        service = item, commune = "Limete", specialty = specialty, mode = specialty.modes.first(),
+        place = PlaceKind.HOUSE, location = RequestLocation(-4.33, 15.32, "Près du marché"),
+        description = "Fuite sous l’évier de la cuisine depuis ce matin.",
+    )
+}
+
 /** Grand titre en Unbounded qui se replie au défilement. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -322,21 +410,24 @@ fun TabScaffold(heading: String, actions: @Composable () -> Unit = {}, content: 
 @Composable
 private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (String) -> Unit, onMissions: (Boolean) -> Unit) {
     val app = LocalApp.current
-    val flow = LocalFlow.current
     val p = LocalPalette.current
     var profile by remember { mutableStateOf<Profile?>(null) }
     var wallet by remember { mutableStateOf(Wallet.EMPTY) }
     var missions by remember { mutableStateOf(emptyList<Mission>()) }
+    var loaded by remember { mutableStateOf(false) }
     var showDone by rememberSaveable { mutableStateOf(false) }
-    var notifications by remember { mutableStateOf(emptyList<AppNotification>()) }
-    var showNotifications by remember { mutableStateOf(false) }
-    LaunchedEffect(app.revision) {
+    var notifications by remember { mutableStateOf(NotificationPage.EMPTY) }
+    var showNotifications by remember { mutableStateOf(app.capture == "notifications-empty") }
+    LiveRefresh {
         profile = attempt { app.repository.profile() } ?: profile
         if (app.has(AppFeature.MONEY)) wallet = attempt { app.repository.wallet() } ?: wallet
         if (app.has(AppFeature.REQUESTS)) missions = attempt { app.repository.missions() } ?: missions
         onMissions(missions.isNotEmpty())
-        if (app.has(AppFeature.NOTIFICATIONS)) notifications = attempt { app.repository.notifications() } ?: notifications
+        // Hors ligne : la cloche garde ce qu'elle montrait.
+        if (app.has(AppFeature.BELL)) notifications = attempt { app.repository.notifications() } ?: notifications
+        loaded = true
     }
+    val outgoing = if (showDone) null else app.outgoing
     val greeting = profile?.let {
         app.t(if (LocalTime.now().hour < 12) "helloHome" else "eveningHome", "name" to it.firstName)
     } ?: "NexisHub"
@@ -347,9 +438,9 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
         greeting,
         actions = {
             // La cloche : un point rouge quand une notification n'a pas été lue.
-            if (app.has(AppFeature.NOTIFICATIONS)) {
+            if (app.has(AppFeature.BELL)) {
                 IconButton(onClick = { showNotifications = true }) {
-                    BadgedBox(badge = { if (notifications.any { !it.read }) Badge(containerColor = Nexis.danger) }) {
+                    BadgedBox(badge = { if (notifications.unreadCount > 0) Badge(containerColor = Nexis.danger) }) {
                         Icon(Icons.Outlined.Notifications, contentDescription = app.t("notifications"), tint = p.ink)
                     }
                 }
@@ -392,7 +483,15 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
                         PrimaryButton(app.t("actionServices"), onPick, icon = Icons.Rounded.Apps)
                     }
                 }
-            } else if (missions.isEmpty()) {
+            } else if (!loaded) {
+                // Les deux dernières prestations, pendant la première lecture.
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(app.t("lastServices"), style = title(18, color = p.ink))
+                        MissionRowsPlaceholder(shown, Modifier.nexisCard(p))
+                    }
+                }
+            } else if (missions.isEmpty() && app.outgoing == null) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().nexisCard(p).padding(22.dp),
@@ -409,10 +508,10 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(app.t("lastServices"), style = title(18, color = p.ink))
                         OngoingDoneSwitch(showDone) { showDone = it }
-                        if (list.isEmpty()) {
-                            Text(app.t("noMissions"), style = body(15, color = p.muted), modifier = Modifier.padding(vertical = 12.dp))
+                        if (list.isEmpty() && outgoing == null) {
+                            EmptyMissions(190.dp)
                         } else {
-                            MissionList(list.take(shown), p) { flow.open(it, app) }
+                            MissionList(list.take(shown), p, outgoing)
                             if (list.size > shown) {
                                 TextButton(onClick = { onTab(1) }, modifier = Modifier.fillMaxWidth()) {
                                     Text(app.t("seeMissions", "count" to list.size.toString()), style = body(15, FontWeight.SemiBold))
@@ -424,14 +523,21 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
             }
         }
     }
-    if (showNotifications) NotificationsSheet(notifications) { showNotifications = false }
+    if (showNotifications) {
+        NotificationsSheet(notifications, onChange = { notifications = it }) { showNotifications = false }
+    }
 }
 
+/** Les missions dans leur carte, la demande qui part en tête. */
 @Composable
-private fun MissionList(missions: List<Mission>, p: NexisPalette, onOpen: (Mission) -> Unit) {
-    Column(Modifier.nexisCard(p)) {
+private fun MissionList(missions: List<Mission>, p: NexisPalette, outgoing: OutgoingRequest?, highlighted: Int? = null) {
+    Column(Modifier.nexisCard(p).animateContentSize()) {
+        if (outgoing != null) {
+            OutgoingRow(outgoing)
+            if (missions.isNotEmpty()) HorizontalDivider(Modifier.padding(start = 74.dp), color = p.line)
+        }
         missions.forEachIndexed { index, mission ->
-            MissionRow(mission, Modifier.fillMaxWidth().clickable { onOpen(mission) }.padding(horizontal = 16.dp, vertical = 12.dp))
+            key(mission.id) { MissionEntry(mission, highlighted = mission.id == highlighted) }
             if (index < missions.lastIndex) HorizontalDivider(Modifier.padding(start = 74.dp), color = p.line)
         }
     }
@@ -486,19 +592,7 @@ fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(caption ?: app.t("available"), style = body(14, FontWeight.Medium, Color.White.copy(alpha = 0.85f)), modifier = Modifier.weight(1f))
-            Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.16f))) {
-                for ((currency, label) in listOf(Currency.CDF to "FC", Currency.USD to "USD")) {
-                    val selected = app.walletCurrency == currency
-                    Text(
-                        label,
-                        style = body(13, FontWeight.SemiBold, if (selected) Nexis.brand else Color.White),
-                        modifier = Modifier.clip(CircleShape)
-                            .background(if (selected) Color.White else Color.Transparent)
-                            .clickable(role = Role.Tab) { app.walletCurrency = currency }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
+            CurrencySwitch(app.walletCurrency) { app.walletCurrency = it }
             IconButton(onClick = { app.amountsHidden = !app.amountsHidden }) {
                 Icon(
                     if (app.amountsHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -537,12 +631,92 @@ fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null) {
 
 // Missions
 
-/** Les notifications : la liste, ou un écran vide tant qu'il n'y en a pas. */
+/** FC ou USD : la pastille blanche glisse d'une devise à l'autre (sans
+ * glisser avec « Supprimer les animations »). */
+@Composable
+private fun CurrencySwitch(selected: Currency, onSelect: (Currency) -> Unit) {
+    val reduceMotion = rememberReduceMotion()
+    val bounds = remember { mutableStateMapOf<Currency, Pair<Float, Float>>() }
+    val x = remember { Animatable(0f) }
+    val width = remember { Animatable(0f) }
+    val target = bounds[selected]
+    LaunchedEffect(target) {
+        val (left, wide) = target ?: return@LaunchedEffect
+        if (width.value == 0f || reduceMotion) {
+            x.snapTo(left)
+            width.snapTo(wide)
+        } else {
+            val motion = spring<Float>(dampingRatio = 0.85f, stiffness = 600f)
+            launch { x.animateTo(left, motion) }
+            width.animateTo(wide, motion)
+        }
+    }
+    Row(
+        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).drawBehind {
+            if (width.value > 0f) {
+                drawRoundRect(Color.White, Offset(x.value, 0f), Size(width.value, size.height), CornerRadius(size.height / 2))
+            }
+        },
+    ) {
+        for ((currency, label) in listOf(Currency.CDF to "FC", Currency.USD to "USD")) {
+            val isOn = selected == currency
+            val ink by animateColorAsState(if (isOn) Nexis.brand else Color.White, label = "devise")
+            Text(
+                label,
+                style = body(13, FontWeight.SemiBold, ink),
+                modifier = Modifier
+                    .onGloballyPositioned { bounds[currency] = it.positionInParent().x to it.size.width.toFloat() }
+                    .clip(CircleShape)
+                    .clickable(role = Role.Tab) { onSelect(currency) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** La cloche : les notifications de la personne, les plus récentes d'abord,
+ * ou un écran vide tant qu'il n'y en a pas. Toucher une ligne non lue la
+ * marque comme lue sur le serveur ; la suite se charge en descendant. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationsSheet(items: List<AppNotification>, onDismiss: () -> Unit) {
+private fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPage) -> Unit, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    // `page` peut changer pendant un appel : on lit toujours la dernière.
+    val current by rememberUpdatedState(page)
+
+    suspend fun reload() {
+        loading = true
+        try {
+            onChange(app.repository.notifications())
+            failed = false
+        } catch (error: NexisRefusal) {
+            // Hors ligne : on garde ce qui est montré, avec « Réessayer ».
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    suspend fun loadMore() {
+        val before = current.nextBefore ?: return
+        if (loading) return
+        loading = true
+        try {
+            onChange(current.appending(app.repository.notifications(before)))
+            failed = false
+        } catch (error: NexisRefusal) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -550,33 +724,72 @@ private fun NotificationsSheet(items: List<AppNotification>, onDismiss: () -> Un
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Text(app.t("notifications"), style = title(24, color = p.ink), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-            if (items.isEmpty()) {
+            if (page.items.isEmpty() && loading) {
+                Box(Modifier.fillMaxWidth().padding(top = 72.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = p.accent)
+                }
+            } else if (page.items.isEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 72.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Box(Modifier.size(72.dp).clip(CircleShape).background(p.soft), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Notifications, contentDescription = null, tint = p.accent, modifier = Modifier.size(34.dp))
-                    }
-                    Text(app.t("noMissions"), style = body(16, color = p.muted), textAlign = TextAlign.Center)
+                    IllustrationImage(Illustration.AUCUNE_NOTIFICATION, 200.dp)
+                    Text(app.t("notifications"), style = title(20, color = p.ink), textAlign = TextAlign.Center)
+                    Text(
+                        app.t(if (failed) "notificationsLoadFailed" else "noNotifications"),
+                        style = body(16, color = p.muted), textAlign = TextAlign.Center,
+                    )
+                    if (failed) TextButton(onClick = { scope.launch { reload() } }) { Text(app.t("retry")) }
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                    items(items, key = { it.id }) { item ->
-                        Column(
-                            Modifier.fillMaxWidth().nexisCard(p)
-                                .background(if (item.read) Color.Transparent else p.soft, RoundedCornerShape(20.dp))
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(item.title, style = body(15, FontWeight.SemiBold, p.ink))
-                            Text(item.message, style = body(14, color = p.muted))
-                            Text(app.day(item.at), style = body(12, color = p.muted))
+                    items(page.items, key = { it.id }) { item ->
+                        NotificationRow(item) {
+                            if (!item.read) scope.launch {
+                                // Lue sur le serveur d'abord : la ligne ne change que s'il l'a noté.
+                                val updated = attempt { app.repository.markNotificationRead(item.id) } ?: return@launch
+                                onChange(current.marking(updated))
+                            }
+                        }
+                        if (item.id == page.items.last().id) LaunchedEffect(item.id) { loadMore() }
+                    }
+                    if (failed) {
+                        item { TextButton(onClick = { scope.launch { loadMore() } }) { Text(app.t("retry")) } }
+                    } else if (page.nextBefore != null) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = p.accent, modifier = Modifier.size(24.dp))
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NotificationRow(item: AppNotification, onClick: () -> Unit) {
+    val app = LocalApp.current
+    val p = LocalPalette.current
+    val unread = app.t("notificationUnread")
+    Row(
+        Modifier.fillMaxWidth().nexisCard(p)
+            .background(if (item.read) Color.Transparent else p.soft, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { if (!item.read) stateDescription = unread }
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape)
+                .background(if (item.read) Color.Transparent else p.accent),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = body(15, FontWeight.SemiBold, p.ink))
+            Text(item.message, style = body(14, color = p.muted))
+            Text(app.day(item.at), style = body(12, color = p.muted))
         }
     }
 }
@@ -587,12 +800,39 @@ private fun MissionsTab(onMissions: (Boolean) -> Unit) {
     val flow = LocalFlow.current
     val p = LocalPalette.current
     var missions by remember { mutableStateOf(emptyList<Mission>()) }
+    var loaded by remember { mutableStateOf(false) }
     var showDone by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(app.revision) {
-        missions = app.repository.missions()
+    // La mission qui vient d'arriver au serveur, mise en avant un instant.
+    var highlighted by remember { mutableStateOf<Int?>(null) }
+    var seenDeliveries by remember { mutableStateOf<Int?>(null) }
+    LiveRefresh {
+        val fresh = attempt { app.repository.missions() }
+        if (fresh == null) {
+            loaded = true
+            return@LiveRefresh
+        }
+        val known = missions.map { it.id }.toSet()
+        val arrived = seenDeliveries?.let { app.deliveries > it } ?: false
+        seenDeliveries = app.deliveries
+        missions = fresh
+        loaded = true
         onMissions(missions.isNotEmpty())
+        // La demande arrivée prend la place de sa ligne « Envoi… ».
+        if (arrived) {
+            fresh.firstOrNull { it.id !in known && it.isActive }?.let { new ->
+                highlighted = new.id
+                delay(2_500)
+                if (highlighted == new.id) highlighted = null
+            }
+        }
+    }
+    var toasted by remember { mutableIntStateOf(app.deliveries) }
+    LaunchedEffect(app.deliveries) {
+        if (app.deliveries > toasted) flow.say(app.t("requestSent"))
+        toasted = app.deliveries
     }
     val list = if (showDone) missions.filter { it.status == MissionStatus.COMPLETED } else missions.filter { it.isActive }
+    val outgoing = if (showDone) null else app.outgoing
     TabScaffold(app.t("myMissions")) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = padding.calculateTopPadding(), bottom = 96.dp),
@@ -600,10 +840,24 @@ private fun MissionsTab(onMissions: (Boolean) -> Unit) {
         ) {
             item { OngoingDoneSwitch(showDone) { showDone = it } }
             item {
-                if (list.isEmpty()) Text(app.t("noMissions"), style = body(15, color = p.muted))
-                else MissionList(list, p) { flow.open(it, app) }
+                when {
+                    !loaded -> MissionRowsPlaceholder(modifier = Modifier.nexisCard(p))
+                    list.isEmpty() && outgoing == null -> EmptyMissions(200.dp)
+                    else -> MissionList(list, p, outgoing, highlighted)
+                }
             }
         }
+    }
+}
+
+/** Liste de missions vide : l'illustration, puis la phrase. */
+@Composable
+private fun EmptyMissions(height: androidx.compose.ui.unit.Dp) {
+    val app = LocalApp.current
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        IllustrationImage(Illustration.AUCUNE_MISSION, height)
+        Text(app.t("noMissions"), style = body(15, color = p.muted), textAlign = TextAlign.Center)
     }
 }
 
@@ -686,11 +940,13 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
     var worksAsked by remember { mutableStateOf(false) }
     var orgs by remember { mutableStateOf(emptyList<Organization>()) }
     var switching by remember { mutableStateOf(false) }
+    var team by remember { mutableStateOf(false) }
     val hasOrgs = orgs.any { it.isOpen }
     LaunchedEffect(app.revision) {
         profile = attempt { app.repository.profile() } ?: profile
         if (app.has(AppFeature.ORGANIZATIONS)) orgs = attempt { app.repository.organizations() }.orEmpty()
         devicesCount = attempt { app.repository.devices() }?.size ?: 1
+        team = attempt { app.repository.isTeamMember() } ?: team
         if (app.has(AppFeature.PROVIDER)) worksAsked = attempt { app.repository.portfolioRequest() } != null
     }
     TabScaffold(app.t("navProfile"), actions = { LanguageMenu() }) { padding ->
@@ -738,10 +994,18 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                     }
                     add(SettingsRow(app.t("myDevices"), app.plural("devicesCount", devicesCount)) { flow.push(MissionRoute.Devices) })
                     add(SettingsRow(app.t("securityRow"), app.t("securityRowSub")) { flow.push(MissionRoute.Security) })
-                    if (app.has(AppFeature.NOTIFICATIONS)) {
+                    if (app.has(AppFeature.HELP)) {
                         add(SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub")) { flow.push(MissionRoute.Help) })
                     }
                 })
+            }
+            if (team) {
+                // Admins NexisHub seulement : la console d'équipe et ses confirmations.
+                item {
+                    SettingsGroup(p, listOf(
+                        SettingsRow(app.t("teamSpace"), app.t("teamSpaceSub")) { flow.push(MissionRoute.Team) },
+                    ))
+                }
             }
             if (!app.has(AppFeature.PROVIDER)) {
                 // Devenir prestataire : pas encore branché au serveur.

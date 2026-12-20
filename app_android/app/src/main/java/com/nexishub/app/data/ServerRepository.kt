@@ -10,15 +10,21 @@ import org.json.JSONObject
 /** Le dépôt branché au vrai serveur (`/api/app/v1`).
  *
  * Lot 1 : connexion par code (Telegram ou WhatsApp), inscription avec la
- * case des CGU, profil, catalogue, téléphones et textes juridiques. Tout le
- * reste refuse avec `not_available` et son écran est masqué (`features`) :
- * jamais une donnée fictive à côté d'une vraie. */
+ * case des CGU, profil, catalogue, téléphones et textes juridiques ; puis la
+ * cloche des notifications. Tout le reste refuse avec `not_available` et son
+ * écran est masqué (`features`) : jamais une donnée fictive à côté d'une
+ * vraie. */
 class ServerRepository(
     private val api: ApiClient,
     /** Nom du téléphone montré dans « Mes téléphones » (« Samsung SM-A145F »). */
     private val deviceLabel: String,
     /** Langue du message déjà écrit dans WhatsApp : celle de l'app. */
     private val language: () -> String,
+    /** Vérification de ce téléphone par Google (Play Integrity). */
+    private val verification: DeviceVerification? = null,
+    /** Firebase configuré dans cette version : le téléphone peut recevoir
+     * des notifications push, leur écran de réglages s'affiche. */
+    pushReady: Boolean = false,
 ) : NexisRepository {
     override var codeChannels: List<CodeChannel> = emptyList()
         private set
@@ -33,7 +39,10 @@ class ServerRepository(
     /** Demande de code en cours (une seule à la fois). */
     private var challengeId: String? = null
 
-    override val features: Set<AppFeature> = emptySet()
+    /** La cloche est branchée, et les réglages des notifications quand le
+     * push l'est ; le reste viendra lot par lot. */
+    override val features: Set<AppFeature> =
+        if (pushReady) setOf(AppFeature.BELL, AppFeature.NOTIFICATIONS) else setOf(AppFeature.BELL)
     override val codeComesFromChannelLink = true
     override val hasStoredSession: Boolean get() = api.session != null
 
@@ -85,6 +94,10 @@ class ServerRepository(
             // du serveur l'a déjà effacée.
             refusal.code == "offline" || api.session != null
         }
+    }
+
+    override suspend fun verifyDevice() {
+        verification?.ensureVerified()
     }
 
     override suspend fun sendCode(phone: String, channel: CodeChannel): String? {
@@ -190,8 +203,100 @@ class ServerRepository(
         }
     }
 
+    override suspend fun notifications(before: Int?): NotificationPage {
+        // La requête fait partie du chemin signé : nombres seulement, dans
+        // l'ordre où le serveur les relit.
+        val path = "/me/notifications?limit=$NOTIFICATION_PAGE_SIZE" + (before?.let { "&before=$it" } ?: "")
+        val body = api.signed("GET", path)
+        return parse {
+            val items = body.getJSONArray("notifications")
+            NotificationPage(
+                items = (0 until items.length()).map { notification(items.getJSONObject(it)) },
+                unreadCount = body.getInt("unread_count"),
+                nextBefore = if (body.isNull("next_before")) null else body.getInt("next_before"),
+            )
+        }
+    }
+
+    override suspend fun markNotificationRead(id: Int): AppNotification {
+        val body = api.signed("POST", "/me/notifications/$id/read")
+        return parse { notification(body.getJSONObject("notification")) }
+    }
+
     override suspend fun signOutDevice(id: Int) {
         api.signed("DELETE", "/me/devices/$id")
+    }
+
+    // --- Espace équipe ---
+
+    override suspend fun isTeamMember(): Boolean =
+        api.get("/me", authorized = true).optBoolean("admin", false)
+
+    private fun loginBody(code: ConsoleCode) = JSONObject().put("login_id", code.loginId).put("code", code.code)
+
+    override suspend fun lookConsoleLogin(code: ConsoleCode): ConsoleLoginRequest {
+        val body = api.signed("POST", "/admin/console-logins/look", loginBody(code))
+        return parse {
+            val login = body.getJSONObject("login")
+            ConsoleLoginRequest(code, login.getString("browser"), login.getInt("session_hours"))
+        }
+    }
+
+    override suspend fun approveConsoleLogin(code: ConsoleCode) {
+        api.signed("POST", "/admin/console-logins/approve", loginBody(code))
+    }
+
+    override suspend fun refuseConsoleLogin(code: ConsoleCode) {
+        api.signed("POST", "/admin/console-logins/refuse", loginBody(code))
+    }
+
+    override suspend fun consoleComputers(): List<ConsoleComputer> {
+        val body = api.signed("GET", "/admin/console-sessions")
+        return parse {
+            val items = body.getJSONArray("sessions")
+            (0 until items.length()).map { items.getJSONObject(it) }.map { item ->
+                ConsoleComputer(
+                    id = item.getInt("id"),
+                    browser = item.getString("browser"),
+                    since = instant(item, "created_at"),
+                    closesAt = instant(item, "expires_at"),
+                    confirmsHere = item.optBoolean("confirms_here", false),
+                )
+            }
+        }
+    }
+
+    override suspend fun closeConsole(id: Int) {
+        api.signed("DELETE", "/admin/console-sessions/$id")
+    }
+
+    override suspend fun teamConfirmations(): List<TeamConfirmation> {
+        val body = api.signed("GET", "/admin/confirmations")
+        return parse {
+            val items = body.getJSONArray("confirmations")
+            (0 until items.length()).map { items.getJSONObject(it) }.map { item ->
+                val choices = item.getJSONArray("choices")
+                TeamConfirmation(
+                    id = item.getString("id"),
+                    decision = teamDecision(item.getString("action"), item.getJSONObject("details")),
+                    choices = (0 until choices.length()).map { choices.getInt(it) },
+                    browser = item.optStringOrNull("browser"),
+                    expiresAt = instant(item, "expires_at"),
+                )
+            }
+        }
+    }
+
+    override suspend fun confirmTeamDecision(id: String, number: Int): TeamOutcome {
+        val body = api.signed("POST", "/admin/confirmations/$id/confirm", JSONObject().put("number", number))
+        return parse {
+            if (body.getString("status") == "done") TeamOutcome.Done
+            else TeamOutcome.Failed(body.optStringOrNull("result_code") ?: "failed")
+        }
+    }
+
+    override suspend fun refuseTeamDecision(id: String) {
+        api.signed("POST", "/admin/confirmations/$id/refuse")
     }
 
     override suspend fun legalDocuments(): List<LegalDocument> {
@@ -222,7 +327,6 @@ class ServerRepository(
     override suspend fun wallet(): Wallet = notYet()
     override suspend fun missions(): List<Mission> = notYet()
     override suspend fun movements(): List<Movement> = notYet()
-    override suspend fun notifications(): List<AppNotification> = notYet()
     override suspend fun requestService(draft: ServiceRequestDraft) {
         val key = draft.service.serverKey
         if (!draft.isComplete || key == null) throw IllegalArgumentException("Invalid service request")
@@ -365,6 +469,71 @@ class ServerRepository(
             (0 until array.length()).map { array.getString(it) }
         }
 
+        /** Détails d'une décision de la console, tels que le serveur les relit. */
+        fun teamDecision(action: String, details: JSONObject): TeamDecision {
+            if (details.has("unavailable")) return TeamDecision.Unavailable
+            return when (action) {
+                "payout_approve", "payout_reject" -> {
+                    val payout = details.getJSONObject("payout")
+                    TeamDecision.Payout(
+                        approve = action == "payout_approve",
+                        name = payout.optStringOrNull("requested_by_name") ?: "",
+                        net = serverMoney(payout.optStringOrNull("net"), payout.optStringOrNull("currency")),
+                        operator = payout.optStringOrNull("operator") ?: "",
+                        phone = payout.optStringOrNull("phone") ?: "",
+                        reason = details.optStringOrNull("reason"),
+                    )
+                }
+                "dispute_decide" -> {
+                    val dispute = details.getJSONObject("dispute")
+                    val currency = dispute.optStringOrNull("currency")
+                    TeamDecision.Dispute(
+                        missionId = dispute.getInt("mission_id"),
+                        decision = dispute.getString("decision"),
+                        client = dispute.optStringOrNull("client_name") ?: "",
+                        provider = dispute.optStringOrNull("provider_name") ?: "",
+                        paid = serverMoney(dispute.optStringOrNull("total_client"), currency),
+                        providerShare = serverMoney(dispute.optStringOrNull("net_provider"), currency),
+                        percentage = if (dispute.isNull("provider_percentage")) null else dispute.getDouble("provider_percentage").toInt(),
+                    )
+                }
+                "mismatch_resolve" -> {
+                    val intent = details.getJSONObject("intent")
+                    TeamDecision.Mismatch(
+                        toWallet = details.getString("decision") == "credit_wallet",
+                        client = intent.optStringOrNull("client_name") ?: "",
+                        missionId = if (intent.isNull("mission_id")) null else intent.getInt("mission_id"),
+                        asked = serverMoney(intent.optStringOrNull("amount"), intent.optStringOrNull("currency")),
+                        received = serverMoney(
+                            intent.optStringOrNull("received_amount"),
+                            intent.optStringOrNull("received_currency") ?: intent.optStringOrNull("currency"),
+                        ),
+                        from = listOfNotNull(intent.optStringOrNull("operator"), intent.optStringOrNull("phone")).joinToString(" "),
+                    )
+                }
+                "switch_open" -> TeamDecision.SwitchOpen(
+                    collections = details.getString("switch") == "collections",
+                    reason = details.optStringOrNull("reason") ?: "",
+                )
+                else -> TeamDecision.Unavailable
+            }
+        }
+
+        /** Lignes par page de la cloche (le serveur en accepte 50 au plus). */
+        const val NOTIFICATION_PAGE_SIZE = 30
+
+        fun notification(json: JSONObject): AppNotification = parse {
+            AppNotification(
+                id = json.getInt("id"),
+                kind = json.getString("kind"),
+                title = json.getString("title"),
+                message = json.getString("body"),
+                missionId = if (json.isNull("mission_id")) null else json.getInt("mission_id"),
+                at = instant(json, "created_at"),
+                read = json.getBoolean("read"),
+            )
+        }
+
         fun instant(json: JSONObject, key: String): Instant =
             parse { ServerDate.parse(json.getString(key)) } ?: throw NexisRefusal("unreadable_response")
 
@@ -380,5 +549,5 @@ class ServerRepository(
     }
 }
 
-private fun JSONObject.optStringOrNull(key: String): String? =
+internal fun JSONObject.optStringOrNull(key: String): String? =
     if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }

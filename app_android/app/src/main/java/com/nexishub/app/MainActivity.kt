@@ -1,5 +1,9 @@
 package com.nexishub.app
 
+import com.nexishub.app.data.MemoryKeptRequestStore
+import com.nexishub.app.data.KeptRequestStore
+import androidx.core.content.edit
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -31,17 +35,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nexishub.app.data.AndroidBiometrics
-import com.nexishub.app.data.ApiClient
 import com.nexishub.app.data.AppSecurity
 import com.nexishub.app.data.DemoRepository
+import com.nexishub.app.data.DeviceVerification
+import com.nexishub.app.data.PlayIntegrityTokens
 import com.nexishub.app.data.KeystoreCodeVault
-import com.nexishub.app.data.KeystoreDeviceSigner
-import com.nexishub.app.data.KeystoreSessionVault
 import com.nexishub.app.data.MemoryCodeVault
 import com.nexishub.app.data.OrgDemo
-import com.nexishub.app.data.ServerConfig
 import com.nexishub.app.data.ServerRepository
 import com.nexishub.app.data.Texts
+import com.nexishub.app.push.PushSetup
 import com.nexishub.app.screens.EntryFlow
 import com.nexishub.app.screens.GateSheet
 import com.nexishub.app.screens.LockScreen
@@ -74,25 +77,29 @@ class MainActivity : FragmentActivity() {
         // Avec une adresse de serveur (NEXIS_API_BASE_URL à la construction),
         // l'app parle au vrai serveur ; sans, ou pour les captures de la CI,
         // elle reste en démonstration.
-        val serverUrl = if (capture == null) ServerConfig.baseUrl(BuildConfig.NEXIS_API_BASE_URL) else null
-        val api = serverUrl?.let {
-            ApiClient(
-                it, KeystoreSessionVault(applicationContext), KeystoreDeviceSigner(),
-                appVersion = BuildConfig.NEXIS_APP_VERSION,
-            )
-        }
+        // Un seul client du serveur pour toute l'app (NexisApplication) : le
+        // service des notifications s'en sert aussi.
+        val api = if (capture == null) (application as NexisApplication).api else null
         val demo = if (api == null) DemoRepository() else null
         val language = intent.getStringExtra("language") ?: AppModel.defaultLanguage()
         lateinit var app: AppModel
         val repository = api?.let {
-            ServerRepository(it, deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(), language = { app.language })
+            ServerRepository(
+                it, deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(), language = { app.language },
+                verification = DeviceVerification(
+                    it, PlayIntegrityTokens(applicationContext, BuildConfig.NEXIS_CLOUD_PROJECT_NUMBER),
+                ),
+                pushReady = PushSetup.configured,
+            )
         } ?: demo!!
-        app = AppModel(repository, texts, security, language)
+        // Une demande laissée en route reste sur ce téléphone ; pas pour les captures.
+        val keptStore = if (capture != null) MemoryKeptRequestStore() else PrefsKeptRequestStore(applicationContext)
+        app = AppModel(repository, texts, security, language, keptStore = keptStore)
         api?.onSessionLost = { runOnUiThread { if (app.signedIn) app.signOut() } }
         app.capture = capture?.code
         if (capture?.signedIn == true) app.signIn()
         capture?.code?.let { code ->
-            if (code in OrgDemo.profileCaptures || code in OrgDemo.spaceCaptures) demo?.demoPreset(code)
+            if (code in OrgDemo.profileCaptures || code in OrgDemo.spaceCaptures || code in EMPTY_CAPTURES) demo?.demoPreset(code)
             if (code in OrgDemo.spaceCaptures) app.openOrgSpace(1)
         }
         // L'émulateur n'a pas d'empreinte : les captures font comme si.
@@ -203,6 +210,13 @@ enum class Capture(
     PROFILE(true, tab = 3),
     SERVICES(true, tab = 0, picker = true),
 
+    // Demande qui part (« Annuler »), demande gardée et recherche par spécialité.
+    OUTGOING(true, tab = 1),
+    KEPT(true, tab = 0),
+    SERVICES_KEPT(true, tab = 0, picker = true),
+    SERVICES_SEARCH(true, tab = 0, picker = true),
+    SERVICES_NOMATCH(true, tab = 0, picker = true),
+
     // Écrans de mission (voir MissionRoute.forCapture).
     TRACKING(true, tab = 1),
     QUOTES(true, tab = 1),
@@ -216,6 +230,12 @@ enum class Capture(
     PROVIDER(true, tab = 0, provider = true),
     REQUEST(true, tab = 0, provider = true),
     JOB(true, tab = 0, provider = true),
+
+    // Écrans vides (illustrations) : aucune mission, aucune notification, demande sans devis.
+    MISSIONS_EMPTY(true, tab = 1),
+    NOTIFICATIONS_EMPTY(true, tab = 0),
+    QUOTES_EMPTY(true, tab = 1),
+    PROVIDER_EMPTY(true, tab = 1, provider = true),
 
     // Écrans du profil.
     INFO(true, tab = 3),
@@ -275,5 +295,23 @@ enum class Capture(
 
     companion object {
         fun from(value: String?): Capture? = entries.firstOrNull { it.code == value?.lowercase() }
+    }
+}
+
+/** Captures dont l'état de départ est réglé par le dépôt de démonstration. */
+private val EMPTY_CAPTURES = setOf("missions-empty", "quotes-empty", "provider-empty")
+
+/** La demande laissée en route, dans les réglages privés de l'app. */
+private class PrefsKeptRequestStore(context: Context) : KeptRequestStore {
+    private val prefs = context.getSharedPreferences("nexis", Context.MODE_PRIVATE)
+
+    override fun load(): String? = prefs.getString(KEY, null)
+
+    override fun save(value: String?) {
+        prefs.edit { if (value == null) remove(KEY) else putString(KEY, value) }
+    }
+
+    private companion object {
+        const val KEY = "demandeGardee"
     }
 }
