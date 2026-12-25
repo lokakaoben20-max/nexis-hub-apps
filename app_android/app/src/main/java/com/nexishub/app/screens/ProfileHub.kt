@@ -49,6 +49,14 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -70,6 +78,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexishub.app.AppModel
 import com.nexishub.app.LocalApp
@@ -314,20 +323,21 @@ fun ProfileHero(me: Profile, onEdit: () -> Unit, onPhoto: () -> Unit, onLongPres
     Column(Modifier.fillMaxWidth().nexisCard(p).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(84.dp).combinedClickable(onClick = onPhoto, onLongClick = onLongPress)
+                Modifier.size(72.dp).combinedClickable(onClick = onPhoto, onLongClick = onLongPress)
                     .semantics { contentDescription = app.t("myInfo") },
             ) {
+                // Avatar rond, comme Winix (choix de Ben du 2026-12-25).
                 Box(
-                    Modifier.size(84.dp).clip(RoundedCornerShape(28.dp)).background(app.currentSpace.fill),
+                    Modifier.size(72.dp).clip(CircleShape).background(app.currentSpace.fill),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(me.initials, style = title(28, color = Color.White))
+                    Text(me.initials, style = title(24, color = Color.White))
                 }
                 Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(30.dp)
-                        .background(p.surface, RoundedCornerShape(10.dp)).border(2.dp, p.line, RoundedCornerShape(10.dp)),
+                    Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp).size(26.dp)
+                        .background(p.surface, CircleShape).border(1.dp, p.line, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp)) }
+                ) { Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = p.accent, modifier = Modifier.size(14.dp)) }
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -339,8 +349,12 @@ fun ProfileHero(me: Profile, onEdit: () -> Unit, onPhoto: () -> Unit, onLongPres
                         app.providerSpace -> "spaceProvider"
                         else -> "clientBadge"
                     }
-                    Tag(app.t(kind), p.accent, p.soft)
-                    if (me.isIdentityVerified) Tag(app.t("profileVerified"), Nexis.ok, Nexis.ok.copy(alpha = 0.12f))
+                    // La ligne d'état en couleur, comme Winix (choix de Ben du 2026-12-25).
+                    Text(app.t(kind), style = body(13, FontWeight.SemiBold, p.accent))
+                    if (me.isIdentityVerified) {
+                        Text("•", style = body(13, FontWeight.SemiBold, p.muted))
+                        Text(app.t("profileVerified"), style = body(13, FontWeight.SemiBold, Nexis.ok))
+                    }
                 }
             }
         }
@@ -349,7 +363,7 @@ fun ProfileHero(me: Profile, onEdit: () -> Unit, onPhoto: () -> Unit, onLongPres
             // la fenêtre propose de devenir prestataire ou de créer un espace.
             Box(Modifier.weight(1.6f)) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(16.dp)).background(p.soft)
+                    Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp)).background(p.soft)
                         .clickable(role = Role.Button) { app.switchingProfile = true },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -362,8 +376,8 @@ fun ProfileHero(me: Profile, onEdit: () -> Unit, onPhoto: () -> Unit, onLongPres
                 }
             }
             Box(
-                Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(16.dp))
-                    .background(if (p == NexisPalette.Dark) Color(0xFF1D2A42) else Color(0xFFEDF0F5))
+                Modifier.weight(1f).heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp))
+                    .background(p.grey)
                     .clickable(role = Role.Button, onClick = onEdit),
                 contentAlignment = Alignment.Center,
             ) { Text(app.t("editProfile"), style = body(15, FontWeight.Bold, p.ink)) }
@@ -395,22 +409,15 @@ private fun ProfileStats() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (app.has(AppFeature.REQUESTS)) {
-                Stat(app.t("navMissions"), "${missions?.size ?: 0}", p.soft, p.accent, Icons.Rounded.Work, p.accent)
+                Stat(app.t("navMissions"), "${missions?.size ?: 0}", p.soft, p.accent)
             }
             val available = wallet?.available?.get(app.walletCurrency)
             if (app.has(AppFeature.MONEY) && available != null) {
-                Stat(
-                    app.t("profileStatWallet"), if (app.amountsHidden) "•••" else app.money(available),
-                    if (dark) Color(0xFF16233B) else Color(0xFFF3F6FB), p.ink, Icons.Rounded.AccountBalanceWallet, Nexis.ok,
-                )
+                Stat(app.t("profileStatWallet"), if (app.amountsHidden) "•••" else app.money(available), p.grey, p.ink)
             } else if (app.has(AppFeature.REQUESTS)) {
                 // Sans portefeuille branché : les missions en cours, jamais un montant inventé.
                 val ongoing = missions.orEmpty().count { it.status != MissionStatus.COMPLETED && it.status != MissionStatus.CANCELLED }
-                Stat(
-                    app.t("tabOngoing"), "$ongoing",
-                    if (dark) Color(0xFF16233B) else Color(0xFFF3F6FB), p.ink, Icons.Rounded.Schedule,
-                    if (dark) Color(0xFFF2C36B) else Color(0xFFD98200),
-                )
+                Stat(app.t("tabOngoing"), "$ongoing", p.grey, p.ink)
             }
         }
         val secured = wallet?.secured?.get(app.walletCurrency)
@@ -431,24 +438,17 @@ private fun ProfileStats() {
 
 /** Un chiffre clé, avec son icône de couleur (modèles de Ben du 2026-12-25). */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.Stat(
-    heading: String, value: String, fill: Color, ink: Color, icon: ImageVector, iconTint: Color,
-) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.weight(1f).background(fill, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun androidx.compose.foundation.layout.RowScope.Stat(heading: String, value: String, fill: Color, ink: Color) {
+    // Façon Winix (choix de Ben du 2026-12-25) : le mot en petit, le chiffre
+    // dessous, pour que les mots longs ne se coupent pas.
+    Column(
+        Modifier.weight(1f).heightIn(min = 58.dp).background(fill, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(
-            Modifier.size(34.dp).background(iconTint.copy(alpha = 0.15f), RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp)) }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(heading, style = body(13, color = p.muted))
-            // Un grand montant se resserre pour rester entier.
-            Text(value, style = title(if (value.length > 8) 15 else 18, color = ink), maxLines = 1, softWrap = false)
-        }
+        Text(heading, style = body(13, FontWeight.SemiBold, ink.copy(alpha = 0.8f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Un grand montant se resserre pour rester entier.
+        Text(value, style = title(if (value.length > 10) 16 else 18, color = ink), maxLines = 1, softWrap = false)
     }
 }
 
@@ -471,14 +471,21 @@ fun ProfileSettingsSheet(isProvider: Boolean, devicesCount: Int, onOpen: (Missio
         containerColor = p.bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Groupes sous de petits titres gris, comme Winix (choix de Ben du
+        // 2026-12-25, maquette « Nexis sur Winix »).
+        Column(
+            Modifier.padding(horizontal = 18.dp).padding(bottom = 28.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Text(app.t("settingsTitle"), style = title(19, color = p.ink), modifier = Modifier.semantics { heading() })
+            SettingsGroupTitle(app.t("settingsDisplay"))
             Column(Modifier.fillMaxWidth().nexisCard(p)) {
                 if (isProvider && app.has(AppFeature.PROVIDER)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NexisRowIcon(Icons.Rounded.Sensors)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NexisRowIcon(Icons.Outlined.Sensors)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(app.t("receiveRequests"), style = body(16, FontWeight.SemiBold, p.ink))
+                            Text(app.t("receiveRequests"), style = body(15, FontWeight.Medium, p.ink))
                             Text(app.t("spaceProvider"), style = body(13, color = p.muted))
                         }
                         NexisSwitch(
@@ -490,35 +497,65 @@ fun ProfileSettingsSheet(isProvider: Boolean, devicesCount: Int, onOpen: (Missio
                             modifier = Modifier.semantics { contentDescription = app.t("receiveRequests") },
                         )
                     }
-                    HorizontalDivider(Modifier.padding(start = 66.dp), color = p.line)
+                    HorizontalDivider(Modifier.padding(start = 54.dp), color = p.line)
                 }
-                SettingsLine(Icons.Rounded.Language, app.t("language"), languageName(app.language)) { languages = !languages }
+                SettingsLine(Icons.Outlined.Language, app.t("language"), languageName(app.language)) { languages = !languages }
                 if (languages) {
                     listOf("fr" to "Français", "ln" to "Lingála", "en" to "English").forEach { (code, name) ->
                         Text(
                             name, style = body(15, if (app.language == code) FontWeight.Bold else FontWeight.Normal, if (app.language == code) p.accent else p.ink),
                             modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { app.language = code; languages = false }
-                                .padding(start = 66.dp, top = 10.dp, bottom = 10.dp),
+                                .padding(start = 54.dp, top = 10.dp, bottom = 10.dp),
                         )
                     }
                 }
-                if (app.has(AppFeature.NOTIFICATIONS)) {
-                    HorizontalDivider(Modifier.padding(start = 66.dp), color = p.line)
-                    SettingsLine(Icons.Rounded.Notifications, app.t("notifications"), app.t("notificationsSub")) {
+            }
+            if (app.has(AppFeature.NOTIFICATIONS)) {
+                SettingsGroupTitle(app.t("notifications"))
+                Column(Modifier.fillMaxWidth().nexisCard(p)) {
+                    SettingsLine(Icons.Outlined.Notifications, app.t("notifications"), app.t("notificationsSub")) {
                         app.settingsOpen = false; onOpen(MissionRoute.NotificationSettings)
                     }
                 }
-                HorizontalDivider(Modifier.padding(start = 66.dp), color = p.line)
-                SettingsLine(Icons.Rounded.PhoneAndroid, app.t("myDevices"), app.plural("devicesCount", devicesCount)) {
+            }
+            SettingsGroupTitle(app.t("settingsSecurity"))
+            Column(Modifier.fillMaxWidth().nexisCard(p)) {
+                SettingsLine(Icons.Outlined.PhoneAndroid, app.t("myDevices"), app.plural("devicesCount", devicesCount)) {
                     app.settingsOpen = false; onOpen(MissionRoute.Devices)
                 }
-                HorizontalDivider(Modifier.padding(start = 66.dp), color = p.line)
-                SettingsLine(Icons.Rounded.Shield, app.t("securityRow"), app.t("securityRowSub")) {
+                HorizontalDivider(Modifier.padding(start = 54.dp), color = p.line)
+                SettingsLine(Icons.Outlined.Lock, app.t("securityRow"), app.t("securityRowSub")) {
                     app.settingsOpen = false; onOpen(MissionRoute.Security)
                 }
             }
+            SettingsGroupTitle(app.t("settingsHelpInfo"))
+            Column(Modifier.fillMaxWidth().nexisCard(p)) {
+                // Aide et litiges reste en bas du Profil (choix de Ben).
+                SettingsLine(Icons.Outlined.Info, app.t("aboutRow"), app.t("aboutRowSub")) {
+                    app.settingsOpen = false; onOpen(MissionRoute.About)
+                }
+            }
+            SettingsGroupTitle(app.t("settingsSession"))
+            Row(
+                Modifier.fillMaxWidth().nexisCard(p).clickable(role = Role.Button) { app.settingsOpen = false; app.signOut() }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = Nexis.danger, modifier = Modifier.size(23.dp))
+                Text(app.t("signOut"), style = body(15, FontWeight.SemiBold, Nexis.danger))
+            }
         }
     }
+}
+
+@Composable
+private fun SettingsGroupTitle(text: String) {
+    val p = LocalPalette.current
+    Text(
+        text.uppercase(), style = body(12, FontWeight.SemiBold, p.muted),
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 1.dp).semantics { heading() },
+    )
 }
 
 private fun languageName(code: String) = when (code) {
@@ -531,14 +568,14 @@ private fun languageName(code: String) = when (code) {
 private fun SettingsLine(icon: ImageVector, heading: String, sub: String, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(14.dp),
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NexisRowIcon(icon)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(heading, style = body(16, FontWeight.SemiBold, p.ink))
+            Text(heading, style = body(15, FontWeight.Medium, p.ink))
             Text(sub, style = body(13, color = p.muted))
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.ink)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.muted)
     }
 }
