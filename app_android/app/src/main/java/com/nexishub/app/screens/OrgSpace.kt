@@ -47,10 +47,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -91,11 +87,14 @@ import com.nexishub.app.data.OrgRole
 import com.nexishub.app.data.Organization
 import com.nexishub.app.data.Profile
 import com.nexishub.app.data.WithdrawNumber
+import com.nexishub.app.ui.NexisSwitch
+import com.nexishub.app.ui.NexisChoix
 import com.nexishub.app.ui.ChoiceRow
 import com.nexishub.app.ui.FlowLoading
 import com.nexishub.app.ui.FlowScaffold
 import com.nexishub.app.ui.InfoNote
 import com.nexishub.app.ui.InitialsAvatar
+import com.nexishub.app.ui.Bulle
 import com.nexishub.app.ui.LocalPalette
 import com.nexishub.app.ui.MissionRow
 import com.nexishub.app.ui.Nexis
@@ -210,54 +209,7 @@ private fun FailedText(show: Boolean) {
     if (show) Text(app.t("orgFailed"), style = body(14, color = Nexis.danger))
 }
 
-// Changer d'espace
-
-@Composable
-fun SpacePickerSheet(onDismiss: () -> Unit) {
-    val app = LocalApp.current
-    val p = LocalPalette.current
-    var profile by remember { mutableStateOf<Profile?>(null) }
-    var orgs by remember { mutableStateOf(emptyList<Organization>()) }
-    LaunchedEffect(Unit) {
-        profile = attempt { app.repository.profile() }
-        orgs = attempt { app.repository.organizations() }.orEmpty()
-    }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = p.bg,
-    ) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(app.t("orgSwitchTitle"), style = title(20, color = p.ink), modifier = Modifier.padding(bottom = 6.dp))
-            ChoiceRow(
-                title = app.t("orgSwitchPersonal"), subtitle = app.t("spaceClient"),
-                selected = app.orgSpaceId == null && !app.providerSpace,
-                onClick = { app.openClientSpace(); onDismiss() },
-                leading = { InitialsAvatar(profile?.initials.orEmpty(), size = 40.dp) },
-            )
-            if (profile?.isProvider == true) {
-                ChoiceRow(
-                    title = app.t("spaceProvider"), subtitle = app.t("orgSwitchPersonal"),
-                    selected = app.orgSpaceId == null && app.providerSpace,
-                    onClick = { app.openProviderSpace(); onDismiss() },
-                    leading = {
-                        Box(Modifier.size(40.dp).background(p.soft, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = p.softInk)
-                        }
-                    },
-                )
-            }
-            orgs.filter { it.isOpen }.forEach { org ->
-                ChoiceRow(
-                    title = org.name, subtitle = app.roleName(org.myRole),
-                    selected = app.orgSpaceId == org.id,
-                    onClick = { app.openOrgSpace(org.id); onDismiss() },
-                    leading = { OrgMark(org.name, 40.dp, app.orgPhoto(org.id)) },
-                )
-            }
-        }
-    }
-}
+// Changer d'espace : la fenêtre « Changer de profil » est dans ProfileSwitch.kt.
 
 // Accueil de l'espace
 
@@ -268,24 +220,15 @@ fun OrgHomeTab(orgId: Int, onTab: (Int) -> Unit) {
     val p = LocalPalette.current
     var org by remember { mutableStateOf<Organization?>(null) }
     var missions by remember { mutableStateOf(emptyList<Mission>()) }
-    var switching by remember { mutableStateOf(false) }
     LaunchedEffect(app.revision, orgId) {
         org = attempt { app.repository.organization(orgId) }
         missions = attempt { app.repository.orgMissions(orgId) }.orEmpty()
     }
     TabScaffold(
         org?.shortName ?: "NexisHub",
-        actions = {
-            Row(
-                Modifier.padding(end = 12.dp).clip(CircleShape).background(p.soft)
-                    .clickable(role = Role.Button) { switching = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = p.softInk, modifier = Modifier.size(16.dp))
-                Text(app.t("orgChange"), style = body(14, FontWeight.SemiBold, p.softInk))
-            }
-        },
+        flat = true,
+        // L'avatar de l'entreprise ouvre la fenêtre des profils.
+        actions = { ProfileSwitchAvatar() },
     ) { padding ->
         val shown = org
         LazyColumn(
@@ -297,15 +240,15 @@ fun OrgHomeTab(orgId: Int, onTab: (Int) -> Unit) {
                 item { WalletCard(shown.wallet, org = true, caption = app.t("orgAvailableCaption")) }
                 item {
                     Row(Modifier.fillMaxWidth()) {
-                        QuickAction(Icons.Rounded.Apps, app.t("actionServices")) { flow.comingSoon = app.t("actionServices") }
+                        QuickAction(Bulle.SERVICES, app.t("actionServices")) { flow.comingSoon = app.t("actionServices") }
                         if (shown.myRole.can(OrgRight.WITHDRAW)) {
-                            QuickAction(Icons.Rounded.Upload, app.t("actionWithdraw")) { flow.push(MissionRoute.OrgWithdraw(shown.id)) }
+                            QuickAction(Bulle.RETRAIT, app.t("actionWithdraw")) { flow.push(MissionRoute.OrgWithdraw(shown.id)) }
                         }
-                        QuickAction(Icons.Rounded.History, app.t("actionHistory")) { onTab(2) }
+                        QuickAction(Bulle.HISTORIQUE, app.t("actionHistory")) { onTab(2) }
                         if (shown.can(OrgRight.SEE_TEAM)) {
                             QuickAction(Icons.Rounded.Group, app.t("orgQuickTeam")) { flow.push(MissionRoute.OrgTeam(shown.id)) }
                         }
-                        QuickAction(Icons.Rounded.MoreHoriz, app.t("actionMore")) { flow.comingSoon = app.t("actionMore") }
+                        QuickAction(Bulle.PLUS_ACTIONS, app.t("actionMore")) { flow.comingSoon = app.t("actionMore") }
                     }
                 }
             } else {
@@ -329,7 +272,6 @@ fun OrgHomeTab(orgId: Int, onTab: (Int) -> Unit) {
             }
         }
     }
-    if (switching) SpacePickerSheet { switching = false }
 }
 
 // Missions de l'espace
@@ -357,16 +299,7 @@ fun OrgMissionsTab(orgId: Int) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(false to app.t("tabOngoing"), true to app.t("tabDone")).forEachIndexed { index, (value, label) ->
-                        SegmentedButton(
-                            selected = showDone == value,
-                            onClick = { showDone = value },
-                            shape = SegmentedButtonDefaults.itemShape(index, 2),
-                            label = { Text(label, style = body(14, FontWeight.SemiBold)) },
-                        )
-                    }
-                }
+                NexisChoix(listOf(false to app.t("tabOngoing"), true to app.t("tabDone")), showDone) { value -> showDone = value }
             }
             if (list.isEmpty()) {
                 item { Text(app.t("noMissions"), style = body(15, color = p.muted)) }
@@ -796,7 +729,7 @@ fun OrgMemberScreen(orgId: Int, memberId: Int) {
                     if (right.isEditable) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(app.rightText(right), style = body(15, FontWeight.Medium, p.ink), modifier = Modifier.weight(1f))
-                            Switch(
+                            NexisSwitch(
                                 checked = right in rights, enabled = editable && !busy,
                                 onCheckedChange = { on -> rights = if (on) rights + right else rights - right },
                             )
@@ -980,16 +913,7 @@ fun OrgWithdrawScreen(orgId: Int) {
                 Text(app.t("orgWithdrawAvail"), style = body(14, color = p.muted))
                 Text(app.money(org.wallet.available[currency] ?: Money(0, currency)), style = title(26, color = p.ink))
             }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf(Currency.CDF to "FC", Currency.USD to "USD").forEachIndexed { index, (value, label) ->
-                    SegmentedButton(
-                        selected = currency == value,
-                        onClick = { currency = value; amountText = "" },
-                        shape = SegmentedButtonDefaults.itemShape(index, 2),
-                        label = { Text(label, style = body(14, FontWeight.SemiBold)) },
-                    )
-                }
-            }
+            NexisChoix(listOf(Currency.CDF to "FC", Currency.USD to "USD"), currency) { value -> currency = value; amountText = "" }
             OutlinedTextField(
                 value = amountText, onValueChange = { amountText = PriceInput.typed(it, currency) },
                 label = { Text(app.t("orgWithdrawAmount")) }, singleLine = true,
@@ -1024,7 +948,6 @@ fun OrgProfileTab(orgId: Int) {
     val flow = LocalFlow.current
     val p = LocalPalette.current
     var org by remember { mutableStateOf<Organization?>(null) }
-    var switching by remember { mutableStateOf(false) }
     LaunchedEffect(app.revision, orgId) { org = attempt { app.repository.organization(orgId) } }
     TabScaffold(app.t("orgProfileCompany")) { padding ->
         val shown = org
@@ -1097,14 +1020,13 @@ fun OrgProfileTab(orgId: Int) {
             }
             item {
                 Column(Modifier.fillMaxWidth().nexisCard(p)) {
-                    OrgRow(app.t("orgSwitchRow"), null) { switching = true }
+                    OrgRow(app.t("orgSwitchRow"), null) { app.switchingProfile = true }
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = p.line)
                     OrgRow(app.t("orgBackPersonal"), null) { app.openClientSpace() }
                 }
             }
         }
     }
-    if (switching) SpacePickerSheet { switching = false }
 }
 
 @Composable

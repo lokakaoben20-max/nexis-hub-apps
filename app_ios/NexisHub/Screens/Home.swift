@@ -56,16 +56,30 @@ struct HomeView: View {
                         showingNotifications = true
                     }
                 }
-                // Le rond du profil (initiales tant qu'il n'y a pas de photo).
+                // Le rond du profil (initiales tant qu'il n'y a pas de photo) :
+                // il ouvre « Changer de profil » quand la personne en a
+                // plusieurs, le Profil sinon.
                 if let profile {
-                    Button { onTab(.profile) } label: {
+                    Button {
+                        if app.profileSpaces.count > 1 { app.openProfileSwitch(from: "home-avatar") } else { onTab(.profile) }
+                    } label: {
                         InitialsAvatar(initials: profile.initials, size: 38, photoKey: "me")
+                            .profileSwitchSource("home-avatar")
+                            .overlay(alignment: .topTrailing) {
+                                if app.otherSpacesNews > 0 {
+                                    Circle().fill(Nexis.newBadge)
+                                        .frame(width: 12, height: 12)
+                                        .overlay(Circle().strokeBorder(Nexis.surface, lineWidth: 2))
+                                        .offset(x: 2, y: -2)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(app.t("navProfile"))
+                    .accessibilityLabel(app.t(app.profileSpaces.count > 1 ? "profileSwitchTitle" : "navProfile"))
+                    .task { await app.loadProfileSpaces() }
                 }
             }
-            .onAppear { if app.capture == "notifications-empty" { showingNotifications = true } }
+            .onAppear { if app.capture == "notifications-empty" || app.capture == "notifications-offline" { showingNotifications = true } }
             .navigationDestination(isPresented: $showingNotifications) {
                 NotificationsView(page: $notifications)
             }
@@ -165,11 +179,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text(app.t("lastServices"))
                 .font(.title(18)).foregroundStyle(Nexis.ink)
-            Picker(app.t("lastServices"), selection: $showDone) {
-                Text(app.t("tabOngoing")).tag(false)
-                Text(app.t("tabDone")).tag(true)
-            }
-            .pickerStyle(.segmented)
+            NexisChoix(app.t("lastServices"), selection: $showDone, options: [(false, app.t("tabOngoing")), (true, app.t("tabDone"))])
             let outgoing = showDone ? nil : app.outgoing
             if list.isEmpty, outgoing == nil {
                 VStack(spacing: 6) {
@@ -219,16 +229,35 @@ struct QuickAction: View {
     let symbol: String
     let label: String
     let action: () -> Void
+    @Environment(\.nexisOrgSpace) private var org
+    /// Change à chaque toucher : la bulle rejoue son geste.
+    @State private var taps = 0
 
     var body: some View {
-        Button(action: action) {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        Button {
+            taps += 1
+            action()
+        } label: {
             VStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Nexis.accent)
-                    .frame(width: 54, height: 54)
-                    .nxGlass(tint: Nexis.brand.opacity(0.10), interactive: true,
-                             in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                // « Bulle de verre » (choix de Ben du 2026-12-23) : la bulle
+                // rebondit, un reflet passe, l'icône fait son geste.
+                BulleAnimee(joue: taps) { t in
+                    if org {
+                        // Espace entreprise : carré marine en relief, icône blanche.
+                        icon(t)
+                            .frame(width: 54, height: 54)
+                            .background(Nexis.orgGradient, in: shape)
+                            .background(shape.fill(Color.black).offset(y: 3))
+                            .modifier(BulleGelee(t: t))
+                    } else {
+                        icon(t)
+                            .frame(width: 54, height: 54)
+                            .modifier(BulleReflet(t: t, shape: shape))
+                            .nxGlass(tint: Nexis.brand.opacity(0.10), interactive: true, in: shape)
+                            .modifier(BulleGelee(t: t))
+                    }
+                }
                 Text(label)
                     .font(.body(12, .medium, relativeTo: .caption1))
                     .foregroundStyle(Nexis.ink)
@@ -240,6 +269,21 @@ struct QuickAction: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private func icon(_ t: Double) -> some View {
+        if let bulle = Bulle(symbol: symbol) {
+            if org {
+                BulleIcone(bulle: bulle, t: t, size: 24, style: Color.white)
+            } else {
+                BulleIcone(bulle: bulle, t: t, size: 24)
+            }
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(org ? Color.white : Nexis.accent)
+        }
     }
 }
 
@@ -316,6 +360,7 @@ struct WalletCard: View {
             }
             .padding(24)
             .presentationDetents([.medium])
+            .nexisSheet()
         }
     }
 
@@ -333,6 +378,8 @@ struct NotificationsView: View {
     @Binding var page: NotificationPage
     @State private var loading = false
     @State private var failed = false
+    /// Échec dû à l'absence de réseau (et non à un refus du serveur).
+    @State private var offline = false
 
     var body: some View {
         Group {
@@ -340,8 +387,8 @@ struct NotificationsView: View {
                 ProgressView()
             } else if page.items.isEmpty {
                 VStack(spacing: 8) {
-                    Illustration.aucuneNotification.image(height: 200)
-                    Text(app.t("notifications")).font(.title(20)).foregroundStyle(Nexis.ink)
+                    (offline ? Illustration.pasDeConnexion : Illustration.aucuneNotification).image(height: 200)
+                    Text(app.t(offline ? "offlineTitle" : "notifications")).font(.title(20)).foregroundStyle(Nexis.ink)
                     Text(app.t(failed ? "notificationsLoadFailed" : "noNotifications"))
                         .font(.body(15)).foregroundStyle(Nexis.muted)
                     if failed {
@@ -388,9 +435,11 @@ struct NotificationsView: View {
         do {
             page = try await app.repository.notifications(before: nil)
             failed = false
+            offline = false
         } catch {
             // Hors ligne : on garde ce qui est montré, avec « Réessayer ».
             failed = true
+            offline = (error as? NexisRefusal)?.code == "offline"
         }
     }
 
@@ -477,33 +526,54 @@ private struct CurrencySwitch: View {
     }
 }
 
-/// Barre du haut des accueils : la salutation à gauche, toujours à la même
+/// Barre du haut des onglets, plate (choix de Ben du 2026-12-23, sur tous
+/// les onglets) : le titre ou la salutation à gauche, toujours à la même
 /// place, et les boutons à droite. Elle remplace le grand titre d'iOS, qui
 /// se centre quand on fait défiler.
 private struct GreetingHeader<Trailing: View>: ViewModifier {
     let title: String
     @ViewBuilder var trailing: Trailing
+    @Environment(\.nexisOrgSpace) private var org
+    @State private var barId = UUID()
 
     func body(content: Content) -> some View {
         content
+            // Un peu d'air entre la barre et la première carte.
+            .contentMargins(.top, 14, for: .scrollContent)
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
+                // Barre plate assortie à la barre d'onglets du bas (choix de
+                // Ben du 2026-12-23, maquette « Barre du haut NexisHub ») :
+                // même fond sur toute la largeur et un trait fin dessous.
                 HStack(spacing: 10) {
                     Text(title)
-                        .font(.title(24, .semibold, relativeTo: .title1))
-                        .foregroundStyle(Nexis.ink)
+                        .font(.title(20, .semibold, relativeTo: .title2))
+                        .foregroundStyle(org ? Color.white : Nexis.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
                     trailing
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-                .background(Nexis.bg.opacity(0.96).ignoresSafeArea(edges: .top))
+                .padding(.horizontal, 16)
+                .frame(height: 60)
+                // Espace entreprise : la barre prend le marine du portefeuille
+                // de l'entreprise, sous la barre d'état.
+                // Espace entreprise : le marine monte jusqu'en haut de l'écran,
+                // l'heure et la batterie passent en blanc (Design/StatusBar.swift).
+                .background {
+                    if org {
+                        Nexis.orgGradient.ignoresSafeArea(edges: .top)
+                    } else {
+                        Nexis.surface.ignoresSafeArea(edges: .top)
+                    }
+                }
+                .overlay(alignment: .bottom) { Rectangle().fill(org ? Color.clear : Nexis.line).frame(height: 0.5) }
             }
+            .onAppear { StatusBar.navy(barId, shown: org) }
+            .onDisappear { StatusBar.navy(barId, shown: false) }
+            .onChange(of: org) { _, now in StatusBar.navy(barId, shown: now) }
     }
 }
 
@@ -519,22 +589,43 @@ struct HeaderIconButton: View {
     let label: String
     var dot = false
     let action: () -> Void
+    /// Change à chaque toucher : l'icône rejoue son geste.
+    @State private var taps = 0
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Nexis.ink)
-                .frame(width: 40, height: 40)
-                .background(Nexis.surface, in: Circle())
-                .overlay(Circle().strokeBorder(Nexis.line, lineWidth: 0.5))
-                .overlay(alignment: .topTrailing) {
-                    if dot {
-                        Circle().fill(Nexis.danger).frame(width: 9, height: 9).offset(x: -8, y: 8)
+        Button {
+            taps += 1
+            action()
+        } label: {
+            // La cloche sonne seule tant qu'il reste une notification non lue
+            // (choix de Ben du 2026-12-23) ; le plus tourne au toucher.
+            BulleAnimee(joue: taps, sonne: dot && Bulle(symbol: systemImage) == .cloche) { t in
+                icon(t)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+                    .overlay(alignment: .topTrailing) {
+                        if dot {
+                            Circle().fill(Nexis.danger)
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().strokeBorder(Nexis.surface, lineWidth: 2))
+                                .offset(x: -8, y: 7)
+                        }
                     }
-                }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private func icon(_ t: Double) -> some View {
+        if let bulle = Bulle(symbol: systemImage) {
+            // Pleine et marine, comme les icônes de la barre d'onglets.
+            BulleIcone(bulle: bulle, t: t, size: 24, style: Nexis.ink)
+        } else {
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Nexis.ink)
+        }
     }
 }

@@ -23,6 +23,10 @@ enum Nexis {
     static let orgGradient = LinearGradient(
         colors: [Color(hex: 0x0E3A78), Color(hex: 0x021937)], startPoint: .topLeading, endPoint: .bottomTrailing)
 
+    /// Profil prestataire : le bleu du client (choix de Ben du 2026-12-23).
+    static let providerTint = accent
+    static let providerGradient = brandGradient
+
     static let brandGradient = LinearGradient(
         colors: [gradientStart, gradientEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let heroGradient = LinearGradient(
@@ -42,6 +46,20 @@ enum Nexis {
     static let accent = Color(light: 0x0A63F0, dark: 0x5B8CFF)
     /// Bord des carrés de pictogrammes.
     static let tileLine = Color(light: 0xDCE4F2, dark: 0x22314B)
+}
+
+/// Vrai dans l'espace entreprise : barres, carrés d'action, boutons et
+/// icônes prennent le marine du portefeuille de l'entreprise (choix de Ben
+/// du 2026-12-23, maquette « Changements NexisHub »).
+private struct NexisOrgSpaceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var nexisOrgSpace: Bool {
+        get { self[NexisOrgSpaceKey.self] }
+        set { self[NexisOrgSpaceKey.self] = newValue }
+    }
 }
 
 extension Color {

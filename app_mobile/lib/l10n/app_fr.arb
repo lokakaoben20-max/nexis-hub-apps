@@ -410,7 +410,7 @@
     }
   },
   "offServiceSub": "Vous ne recevez pas de nouvelles demandes",
-  "offServiceHint": "Active « En service » pour recevoir les demandes des clients.",
+  "offServiceHint": "Touchez « Hors service » en haut pour recevoir à nouveau les demandes.",
   "andList": "{head} et {last}",
   "@andList": {
     "placeholders": {
@@ -769,6 +769,7 @@
   "notifChannelMissions": "Missions et argent",
   "noNotifications": "Aucune notification pour l'instant. Vous serez prévenu ici des devis, des missions et de votre argent.",
   "notificationsLoadFailed": "Impossible de charger les notifications. Vérifiez votre connexion.",
+  "offlineTitle": "Pas de connexion",
   "notificationUnread": "Non lue",
   "notifWhatTitle": "Ce que NexisHub vous envoie",
   "notifQuotes": "Devis reçus et réponses",
@@ -1417,6 +1418,18 @@
   "reqMode": "Façon d'intervenir",
   "reqPlace": "Bâtiment",
   "reqSentText": "Les prestataires de cette spécialité sont prévenus. Leurs devis arriveront dans vos demandes.",
+  "missionDoneTitle": "Mission terminée",
+  "missionDoneText": "Merci d'avoir confirmé. Vous retrouverez cette mission dans l'onglet « Terminées ».",
+  "missionDoneBack": "Retour à mes missions",
+  "reviewLeave": "Laisser un avis",
+  "reviewTitle": "Votre avis sur {name}",
+  "reviewQuestion": "Comment s'est passée la mission ?",
+  "reviewStar": "{count} sur 5",
+  "reviewHint": "Un commentaire (facultatif)",
+  "reviewSend": "Envoyer mon avis",
+  "reviewFailed": "L'avis n'a pas pu être envoyé. Réessayez.",
+  "reviewThanksTitle": "Merci pour votre avis",
+  "reviewThanksText": "Il aide les autres clients à choisir un prestataire.",
   "reqModeWhy": "Sur place, le prestataire se déplace à votre adresse. À distance, la prestation se fait en ligne ou par téléphone, sans déplacement. Ce choix apparaît uniquement si la spécialité est proposée dans les deux modes.",
   "reqPlaceWhy": "Le type de bâtiment aide à trouver un prestataire qui intervient dans ce cadre. Il lui permet aussi de mieux anticiper l’accès et le matériel à prévoir.",
   "reqWhyTitle": "Pourquoi cette question ?",
@@ -1615,6 +1628,7 @@
   },
   "teamSwitchOpenCollections": "Rouvrir les encaissements ?",
   "teamSwitchOpenPayouts": "Rouvrir les versements ?",
+  "teamSwitchOpenService": "Sortir NexisHub de la maintenance ?",
   "teamRowSend": "Envoyer",
   "teamRowTo": "Vers",
   "teamRowFrom": "Depuis",
@@ -1625,5 +1639,83 @@
   "teamRowShare": "Part du prestataire",
   "teamRowAsked": "Demandé",
   "teamRowReceived": "Reçu",
-  "teamRowMission": "Mission"
+  "teamRowMission": "Mission",
+  "profileSwitchTitle": "Changer de profil",
+  "profilePassing": "Passage à votre profil {kind}",
+  "@profilePassing": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "profileNow": "Vous êtes dans votre profil {kind}",
+  "@profileNow": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "oneMoment": "Un instant…",
+  "profileKindClient": "client",
+  "profileKindProvider": "prestataire",
+  "profileKindOrg": "entreprise",
+  "spaceOrg": "Entreprise",
+  "profileNewMission": "1 nouvelle mission",
+  "profileNewMissions": "{count} nouvelles missions",
+  "@profileNewMissions": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "profileSwitchHint": "Touchez pour changer de profil",
+  "servicePausedTitle": "Vous êtes en pause",
+  "servicePausedSub": "Les clients ne vous voient pas pour le moment.",
+  "servicePauseHour": "Pause d'une heure",
+  "servicePauseHourSub": "Les demandes reprennent à {time}",
+  "@servicePauseHourSub": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "servicePauseMorning": "Pause jusqu'à demain matin",
+  "servicePauseMorningSub": "Reprise à {time}",
+  "@servicePauseMorningSub": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceStop": "Ne plus recevoir de demandes",
+  "serviceStopSub": "Jusqu'à ce que vous repreniez",
+  "serviceStopHold": "Gardez le doigt appuyé pour arrêter",
+  "serviceResume": "Reprendre maintenant",
+  "serviceResumeSub": "Les demandes arrivent tout de suite",
+  "serviceInSettings": "Changer dans les réglages",
+  "servicePausedUntil": "En pause · {time}",
+  "@servicePausedUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "receiveRequests": "Recevoir des demandes",
+  "settingsTitle": "Réglages",
+  "profileVerified": "Vérifié",
+  "profileStatWallet": "Disponible",
+  "profileStatHeld": "{amount} sécurisés en ce moment",
+  "@profileStatHeld": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -42,12 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -86,6 +81,8 @@ import com.nexishub.app.data.ProviderHome
 import com.nexishub.app.data.ProviderJob
 import com.nexishub.app.data.ProviderRequest
 import com.nexishub.app.data.ProviderStep
+import com.nexishub.app.ui.NexisSwitch
+import com.nexishub.app.ui.NexisChoix
 import com.nexishub.app.ui.Illustration
 import com.nexishub.app.ui.IllustrationImage
 import com.nexishub.app.ui.FlowLoading
@@ -174,16 +171,7 @@ object PriceInput {
 @Composable
 fun SpaceSwitch() {
     val app = LocalApp.current
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        listOf(false to app.t("spaceClient"), true to app.t("spaceProvider")).forEachIndexed { index, (value, label) ->
-            SegmentedButton(
-                selected = app.providerSpace == value,
-                onClick = { app.providerSpace = value },
-                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                label = { Text(label, style = body(14, FontWeight.SemiBold)) },
-            )
-        }
-    }
+    NexisChoix(listOf(false to app.t("spaceClient"), true to app.t("spaceProvider")), app.providerSpace) { value -> app.providerSpace = value }
 }
 
 /** « Limete et Gombe », « Limete, Gombe et Ngaliema ». */
@@ -221,53 +209,30 @@ fun ProviderHomeTab(onTab: (Int) -> Unit) {
     var profile by remember { mutableStateOf<Profile?>(null) }
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(app.revision) {
+        app.resumeServiceIfPauseEnded()
         home = attempt { app.repository.providerHome() }
         profile = attempt { app.repository.profile() }
     }
     val greeting = profile?.let {
         app.t(if (LocalTime.now().hour < 12) "helloHome" else "eveningHome", "name" to it.firstName)
     } ?: "NexisHub"
-    TabScaffold(greeting) { padding ->
+    var pausing by remember { mutableStateOf(false) }
+    // Le signe « En service » à la place de l'interrupteur (choix de Ben du
+    // 2026-12-23) : il ouvre la fenêtre de pause.
+    TabScaffold(
+        greeting,
+        actions = {
+            home?.let { ServiceSign(it.inService) { pausing = true } }
+            ProfileSwitchAvatar()
+        },
+        flat = true,
+    ) { padding ->
         val shown = home
         LazyColumn(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = padding.calculateTopPadding(), bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { SpaceSwitch() }
             if (shown == null) return@LazyColumn
-            item {
-                Row(Modifier.fillMaxWidth().nexisCard(p).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).background(if (shown.inService) Nexis.ok else Color(0xFFC9D0DB), CircleShape))
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(app.t(if (shown.inService) "inService" else "offService"), style = body(15, FontWeight.Bold, p.ink))
-                        Text(
-                            if (shown.inService) app.t("inServiceSub", "communes" to app.communesList(shown.communes)) else app.t("offServiceSub"),
-                            style = body(13, color = p.muted),
-                        )
-                    }
-                    Switch(
-                        checked = shown.inService,
-                        enabled = !saving,
-                        onCheckedChange = { value ->
-                            saving = true
-                            scope.launch {
-                                try {
-                                    app.repository.setInService(value)
-                                    app.dataChanged()
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    flow.say(app.t("actionFailed"))
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Nexis.ok),
-                        modifier = Modifier.semantics { contentDescription = app.t("inService") },
-                    )
-                }
-            }
             item { ProviderMoneyCard(shown) }
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -285,6 +250,17 @@ fun ProviderHomeTab(onTab: (Int) -> Unit) {
                 items(shown.jobs, key = { "j${it.missionId}" }) { JobCard(it) }
             }
         }
+    }
+    if (pausing) {
+        ServicePauseSheet(
+            inService = home?.inService ?: true,
+            communes = home?.communes.orEmpty(),
+            onDismiss = { pausing = false },
+            onSettings = {
+                app.requestedTab = 3
+                app.settingsOpen = true
+            },
+        )
     }
 }
 
@@ -651,11 +627,11 @@ fun ProviderJobScreen(missionId: Int) {
                     Text(app.t("shareLocation"), style = body(15, FontWeight.Bold, p.ink))
                     Text(app.t("shareLocationSub", "name" to name), style = body(13, color = p.muted))
                 }
-                Switch(
+                NexisSwitch(
                     checked = shown.sharing,
                     enabled = !busy,
                     onCheckedChange = { value -> perform { repo.setSharing(missionId, value) } },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Nexis.ok),
+                    tint = Nexis.ok,
                     modifier = Modifier.semantics { contentDescription = app.t("shareLocation") },
                 )
             }

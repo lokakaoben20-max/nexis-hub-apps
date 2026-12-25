@@ -18,11 +18,7 @@ struct MissionsView: View {
         NavigationStack(path: $flow.path) {
             List {
                 Section {
-                    Picker(app.t("myMissions"), selection: $showDone) {
-                        Text(app.t("tabOngoing")).tag(false)
-                        Text(app.t("tabDone")).tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    NexisChoix(app.t("myMissions"), selection: $showDone, options: [(false, app.t("tabOngoing")), (true, app.t("tabDone"))])
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
@@ -54,7 +50,7 @@ struct MissionsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t("myMissions"))
+            .greetingHeader(app.t("myMissions"))
             .missionDestinations()
             .animation(.snappy, value: list.map(\.id))
             .animation(.snappy, value: app.outgoing)
@@ -120,7 +116,7 @@ struct WalletView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t("navWallet"))
+            .greetingHeader(app.t("navWallet"))
             .task(id: app.revision) {
                 wallet = (try? await app.repository.wallet()) ?? .empty
                 movements = (try? await app.repository.movements()) ?? []
@@ -186,7 +182,6 @@ struct ProfileView: View {
     @State private var worksAsked = false
     @State private var orgs: [Organization] = []
     @State private var invites: [OrgInvitation] = []
-    @State private var switching = false
     @State private var team = false
     @State private var flow = MissionFlow()
 
@@ -195,27 +190,14 @@ struct ProfileView: View {
             ScrollViewReader { proxy in
             List {
                 if let profile {
+                    // Le haut du Profil sur le modèle choisi par Ben (2026-12-23) :
+                    // grand avatar, étiquettes, « Changer de profil » et « Modifier »,
+                    // puis les chiffres.
                     Section {
-                        HStack(spacing: 16) {
-                            Button { flow.push(.profileInfo) } label: {
-                                InitialsAvatar(initials: profile.initials, photoKey: "me")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(app.t("myInfo"))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("\(profile.firstName) \(profile.lastName)")
-                                    .font(.title(19)).foregroundStyle(Nexis.ink)
-                                Text("+243 \(DrcPhone.parse(profile.phone).formatted) · \(profile.commune)")
-                                    .font(.body(14)).foregroundStyle(Nexis.muted)
-                                Text(app.t(profile.providerStatus == .pending ? "providerPending"
-                                           : app.providerSpace ? "spaceProvider" : "clientBadge"))
-                                    .font(.body(12, .semibold, relativeTo: .caption1))
-                                    .foregroundStyle(Nexis.softInk)
-                                    .padding(.horizontal, 10).padding(.vertical, 3)
-                                    .background(Nexis.soft, in: Capsule())
-                            }
-                        }
-                        .padding(.vertical, 6)
+                        ProfileHero(profile: profile, onEdit: { flow.push(.profileInfo) },
+                                    onPhoto: { flow.push(.photo("me")) })
+                        ProfileStats()
+                            .listRowSeparator(.hidden)
                     }
                     if profile.providerStatus == .pending {
                         Section {
@@ -224,29 +206,10 @@ struct ProfileView: View {
                                 .listRowInsets(EdgeInsets())
                         }
                     }
-                    if profile.isProvider {
-                        Section {
-                            SpaceSwitch()
-                                .listRowBackground(Color.clear)
-                                .listRowInsets(EdgeInsets())
-                        }
-                    }
                 }
+                // Langue, notifications, appareils et sécurité sont dans les
+                // réglages (la roue en haut).
                 Section {
-                    Picker(selection: Binding(get: { app.language }, set: { app.language = $0 })) {
-                        Text("Français").tag("fr")
-                        Text("Lingála").tag("ln")
-                        Text("English").tag("en")
-                    } label: {
-                        Label { Text(app.t("language")).font(.body(16)) } icon: {
-                            Image(systemName: "globe")
-                        }
-                    }
-                    if app.has(.notifications) {
-                        row("bell.badge", app.t("notifications"), app.t("notificationsSub"), .notificationSettings)
-                    }
-                    row("iphone", app.t("myDevices"), app.plural("devicesCount", count: devicesCount), .devices)
-                    row("lock.shield", app.t("securityRow"), app.t("securityRowSub"), .security)
                     if app.has(.help) {
                         row("questionmark.bubble", app.t("helpDisputes"), app.t("helpDisputesSub"), .help)
                     }
@@ -285,8 +248,21 @@ struct ProfileView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t("navProfile"))
+            .greetingHeader(app.t("navProfile")) {
+                if app.has(.help) {
+                    HeaderIconButton(systemImage: "headphones", label: app.t("help")) { flow.push(.help) }
+                }
+                HeaderIconButton(systemImage: "gearshape", label: app.t("settingsTitle")) { app.settingsOpen = true }
+            }
             .missionDestinations()
+            .sheet(isPresented: Binding(get: { app.settingsOpen }, set: { app.settingsOpen = $0 })) {
+                ProfileSettingsSheet(isProvider: profile?.isProvider == true, devicesCount: devicesCount) { route in
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        flow.push(route)
+                    }
+                }
+            }
             .task(id: app.revision) {
                 profile = try? await app.repository.profile()
                 devicesCount = (try? await app.repository.devices())?.count ?? 1
@@ -308,9 +284,14 @@ struct ProfileView: View {
             }
         }
         .missionFlow(flow, tab: .profile)
-        .sheet(isPresented: $switching) { SpacePickerSheet() }
+        .onChange(of: app.orgCreateRequested, initial: true) { _, requested in
+            guard requested else { return }
+            app.orgCreateRequested = false
+            flow.path = [.orgCreate]
+        }
         .onAppear {
-            if app.capture == "org-switch" { switching = true }
+            if app.capture == "org-switch" || app.capture == "profile-switch" { app.switchingProfile = true }
+            if app.capture == "profile-settings" { app.settingsOpen = true }
             if let capture = app.capture, MissionRoute.profileCaptures.contains(capture), flow.path.isEmpty,
                let routes = MissionRoute.forCapture(capture) {
                 flow.path = routes
@@ -345,7 +326,7 @@ struct ProfileView: View {
                 }
             }
             if orgs.contains(where: \.isOpen) {
-                Button { switching = true } label: {
+                Button { app.openProfileSwitch(from: "") } label: {
                     HStack {
                         rowLabel("arrow.left.arrow.right", app.t("orgSwitchRow"), app.t("orgSwitchRowSub"))
                         Spacer()
@@ -367,23 +348,22 @@ struct ProfileView: View {
                 rowLabel(symbol, title, subtitle)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(light: 0xC4CAD4, dark: 0x4A5A75))
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Nexis.ink)
             }
             .contentShape(Rectangle())
         }
     }
 
     private func rowLabel(_ symbol: String, _ title: String, _ subtitle: String?) -> some View {
-        Label {
+        HStack(spacing: 12) {
+            NexisRowIcon(symbol: symbol)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body(16)).foregroundStyle(Nexis.ink)
+                Text(title).font(.body(16, .semibold)).foregroundStyle(Nexis.ink)
                 if let subtitle {
                     Text(subtitle).font(.body(13, relativeTo: .footnote)).foregroundStyle(Nexis.muted)
                 }
             }
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(Nexis.accent)
         }
     }
 }

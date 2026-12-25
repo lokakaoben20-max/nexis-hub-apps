@@ -24,6 +24,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.nexishub.app.screens.ProfileSwitchSheet
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -161,9 +165,23 @@ fun NexisRoot(app: AppModel, capture: Capture?) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     val hidden = app.locked || app.covered
-    Box(Modifier.fillMaxSize()) {
-        // Derrière le verrou, rien n'est lu par TalkBack.
-        Box(if (hidden) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            // Le dernier endroit touché : « Changer de profil » en sort.
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.firstOrNull { it.changedToDown() }?.let {
+                        app.lastTouchX = it.position.x
+                        app.lastTouchY = it.position.y
+                    }
+                }
+            }
+        },
+    ) {
+        // Derrière le verrou, rien n'est lu par TalkBack ; derrière la fenêtre
+        // « Changer de profil » non plus.
+        Box(if (hidden || app.switchingProfile) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
             Crossfade(targetState = app.signedIn, label = "session") { signedIn ->
                 when {
                     !signedIn -> EntryFlow(start)
@@ -172,6 +190,7 @@ fun NexisRoot(app: AppModel, capture: Capture?) {
                 }
             }
         }
+        if (app.signedIn && !hidden) ProfileSwitchSheet()
         AnimatedVisibility(visible = app.signedIn && app.locked, enter = fadeIn(), exit = fadeOut()) {
             LockScreen()
         }
@@ -208,6 +227,10 @@ enum class Capture(
     MISSIONS(true, tab = 1),
     WALLET(true, tab = 2),
     PROFILE(true, tab = 3),
+    // Changer de profil : la fenêtre des profils, puis l'écran de passage.
+    PROFILE_SWITCH(true, tab = 3),
+    PROFILE_PASS(true, tab = 3),
+    PROFILE_SETTINGS(true, tab = 3),
     SERVICES(true, tab = 0, picker = true),
 
     // Demande qui part (« Annuler »), demande gardée et recherche par spécialité.
@@ -225,6 +248,9 @@ enum class Capture(
     PENDING(true, tab = 1),
     CONFIRM(true, tab = 1),
     REPORT(true, tab = 1),
+    MISSION_DONE(true, tab = 1),
+    REVIEW(true, tab = 1),
+    REVIEW_SENT(true, tab = 1),
     DISPUTE(true, tab = 1),
     DECISION(true, tab = 1),
     PROVIDER(true, tab = 0, provider = true),
@@ -234,6 +260,7 @@ enum class Capture(
     // Écrans vides (illustrations) : aucune mission, aucune notification, demande sans devis.
     MISSIONS_EMPTY(true, tab = 1),
     NOTIFICATIONS_EMPTY(true, tab = 0),
+    NOTIFICATIONS_OFFLINE(true, tab = 0),
     QUOTES_EMPTY(true, tab = 1),
     PROVIDER_EMPTY(true, tab = 1, provider = true),
 
@@ -299,7 +326,7 @@ enum class Capture(
 }
 
 /** Captures dont l'état de départ est réglé par le dépôt de démonstration. */
-private val EMPTY_CAPTURES = setOf("missions-empty", "quotes-empty", "provider-empty")
+private val EMPTY_CAPTURES = setOf("missions-empty", "quotes-empty", "provider-empty", "notifications-offline")
 
 /** La demande laissée en route, dans les réglages privés de l'app. */
 private class PrefsKeptRequestStore(context: Context) : KeptRequestStore {

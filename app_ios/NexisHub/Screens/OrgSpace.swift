@@ -77,7 +77,9 @@ struct OrgMark: View {
     /// « org-<numéro> » : la photo de l'entreprise, quand elle en a une.
     var photoKey: String? = nil
 
-    private var initials: String {
+    private var initials: String { Self.initials(of: name) }
+
+    static func initials(of name: String) -> String {
         let words = Organization.shortName(of: name).split(separator: " ")
         return words.prefix(2).map { String($0.prefix(1)) }.joined().uppercased()
     }
@@ -101,61 +103,8 @@ struct OrgMark: View {
 }
 
 // MARK: - 12. Changer d'espace
-
-struct SpacePickerSheet: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var profile: Profile?
-    @State private var orgs: [Organization] = []
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 10) {
-                    ChoiceRow(title: app.t("orgSwitchPersonal"), subtitle: app.t("spaceClient"),
-                              selected: app.orgSpaceId == nil && !app.providerSpace) {
-                        InitialsAvatar(initials: profile?.initials ?? "", size: 40, photoKey: "me")
-                    } action: {
-                        app.openClientSpace()
-                        dismiss()
-                    }
-                    if profile?.isProvider == true {
-                        ChoiceRow(title: app.t("spaceProvider"), subtitle: app.t("orgSwitchPersonal"),
-                                  selected: app.orgSpaceId == nil && app.providerSpace) {
-                            Image(systemName: "briefcase.fill")
-                                .font(.system(size: 18, weight: .semibold)).foregroundStyle(Nexis.softInk)
-                                .frame(width: 40, height: 40).background(Nexis.soft, in: Circle())
-                        } action: {
-                            app.openProviderSpace()
-                            dismiss()
-                        }
-                    }
-                    ForEach(orgs.filter(\.isOpen)) { org in
-                        ChoiceRow(title: org.name, subtitle: app.roleName(org.myRole),
-                                  selected: app.orgSpaceId == org.id) {
-                            OrgMark(name: org.name, size: 40)
-                        } action: {
-                            app.openOrgSpace(org.id)
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(18)
-            }
-            .background(Nexis.bg)
-            .navigationTitle(app.t("orgSwitchTitle"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button(app.t("close")) { dismiss() } }
-            }
-            .task {
-                profile = try? await app.repository.profile()
-                orgs = (try? await app.repository.organizations()) ?? []
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
+//
+// La fenêtre « Changer de profil » est dans ProfileSwitch.swift.
 
 // MARK: - 13. Accueil de l'espace
 
@@ -166,7 +115,6 @@ struct OrgHomeView: View {
     @State private var flow = MissionFlow()
     @State private var org: Organization?
     @State private var missions: [Mission] = []
-    @State private var switching = false
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -175,19 +123,12 @@ struct OrgHomeView: View {
             }
             .background(Nexis.bg)
             .greetingHeader(org?.shortName ?? "NexisHub") {
-                Button { switching = true } label: {
-                    Label(app.t("orgChange"), systemImage: "arrow.left.arrow.right")
-                        .font(.body(14, .semibold, relativeTo: .subheadline))
-                        .foregroundStyle(Nexis.softInk)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Nexis.soft, in: Capsule())
-                }
-                .buttonStyle(.plain)
+                // L'avatar de l'entreprise ouvre la fenêtre des profils.
+                ProfileSwitchAvatar()
             }
             .missionDestinations()
         }
         .missionFlow(flow, tab: .home)
-        .sheet(isPresented: $switching) { SpacePickerSheet() }
         .task(id: app.revision) {
             org = try? await app.repository.organization(id: orgId)
             missions = (try? await app.repository.orgMissions(orgId: orgId)) ?? []
@@ -291,11 +232,7 @@ struct OrgMissionsView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker(app.t("myMissions"), selection: $showDone) {
-                        Text(app.t("tabOngoing")).tag(false)
-                        Text(app.t("tabDone")).tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    NexisChoix(app.t("myMissions"), selection: $showDone, options: [(false, app.t("tabOngoing")), (true, app.t("tabDone"))])
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
@@ -333,7 +270,7 @@ struct OrgMissionsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t(all ? "orgMissionsTitle" : "myMissions"))
+            .greetingHeader(app.t(all ? "orgMissionsTitle" : "myMissions"))
             .sheet(item: $assigning) { mission in
                 if let org { OrgAssignSheet(org: org, mission: mission) }
             }
@@ -423,6 +360,7 @@ private struct OrgAssignSheet: View {
             .onAppear { picked = Set(org.assignments[mission.id] ?? []) }
         }
         .presentationDetents([.large])
+        .nexisSheet()
     }
 
     private func row(_ member: OrgMember) -> some View {
@@ -558,7 +496,7 @@ struct OrgWalletView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t("navWallet"))
+            .greetingHeader(app.t("navWallet"))
             .missionDestinations()
         }
         .missionFlow(flow, tab: .wallet)
@@ -955,11 +893,7 @@ private struct OrgWithdrawBody: View {
                     Text(app.money(org.wallet.available[currency] ?? Money(0, currency)))
                         .font(.title(26)).foregroundStyle(Nexis.ink).monospacedDigit()
                 }
-                Picker(app.t("currency"), selection: $currency) {
-                    Text("FC").tag(Currency.cdf)
-                    Text("USD").tag(Currency.usd)
-                }
-                .pickerStyle(.segmented)
+                NexisChoix(app.t("currency"), selection: $currency, options: [(Currency.cdf, "FC"), (Currency.usd, "USD")])
                 OrgFieldCard {
                     OrgFieldRow(label: app.t("orgWithdrawAmount")) {
                         TextField("0", text: $amountText)
@@ -1155,7 +1089,6 @@ struct OrgProfileView: View {
     let orgId: Int
     @State private var flow = MissionFlow()
     @State private var org: Organization?
-    @State private var switching = false
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -1206,7 +1139,7 @@ struct OrgProfileView: View {
                         row("info.circle", app.t("aboutRow"), app.t("aboutRowSub"), .about)
                     }
                     Section {
-                        Button { switching = true } label: {
+                        Button { app.openProfileSwitch(from: "") } label: {
                             Label { Text(app.t("orgSwitchRow")).font(.body(16)).foregroundStyle(Nexis.ink) } icon: {
                                 Image(systemName: "arrow.left.arrow.right").foregroundStyle(Nexis.accent)
                             }
@@ -1221,12 +1154,11 @@ struct OrgProfileView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
-            .navigationTitle(app.t("orgProfileCompany"))
+            .greetingHeader(app.t("orgProfileCompany"))
             .missionDestinations()
             .task(id: app.revision) { org = try? await app.repository.organization(id: orgId) }
         }
         .missionFlow(flow, tab: .profile)
-        .sheet(isPresented: $switching) { SpacePickerSheet() }
     }
 
     private func info(_ label: String, _ value: String) -> some View {
