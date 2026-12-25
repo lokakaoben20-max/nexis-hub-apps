@@ -293,6 +293,7 @@ final class ServerRepository: NexisRepository {
     func payAccounts() async throws -> [PayAccount] { throw notYet() }
     func pay(missionId: Int, quoteId: Int, mobileOperator: MobileOperator) async throws -> Mission { throw notYet() }
     func confirmDone(missionId: Int) async throws -> Mission { throw notYet() }
+    func reviewMission(missionId: Int, rating: Int, comment: String) async throws -> Mission { throw notYet() }
     func dispute(missionId: Int) async throws -> Dispute? { throw notYet() }
     func reportProblem(missionId: Int, reason: DisputeReason, text: String) async throws -> Dispute { throw notYet() }
     func providerHome() async throws -> ProviderHome { throw notYet() }
@@ -695,8 +696,9 @@ private struct ConfirmationsBody: Decodable {
                                  received: serverMoney(intent.receivedAmount, intent.receivedCurrency ?? intent.currency),
                                  from: [intent.operator, intent.phone].compactMap { $0 }.joined(separator: " "))
             case "switch_open":
-                guard let name = self.switch else { return .unavailable }
-                return .switchOpen(collections: name == "collections", reason: reason ?? "")
+                // Un interrupteur inconnu de cette version : rien à confirmer à l'aveugle.
+                guard let name = self.switch.flatMap(SwitchName.init(rawValue:)) else { return .unavailable }
+                return .switchOpen(name, reason: reason ?? "")
             default:
                 return .unavailable
             }

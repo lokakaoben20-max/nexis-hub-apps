@@ -77,6 +77,11 @@ data class NexisPalette(
 
 val LocalPalette = staticCompositionLocalOf { NexisPalette.Light }
 
+/** Vrai dans l'espace entreprise : barres, carrés d'action, boutons et icônes
+ * prennent le marine du portefeuille de l'entreprise (choix de Ben du
+ * 2026-12-23, maquette « Changements NexisHub »). */
+val LocalOrgSpace = androidx.compose.runtime.compositionLocalOf { false }
+
 /** Unbounded et Inter sont des polices variables : chaque graisse pose la
  * valeur de son axe « wght », comme l'app Flutter (fontVariations). */
 @OptIn(ExperimentalTextApi::class)
@@ -117,7 +122,8 @@ private val typography = Typography().let { base ->
 }
 
 private val shapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
+    // Champs de saisie aux coins de 14, comme les maquettes Nexis.
+    extraSmall = RoundedCornerShape(14.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(22.dp),
@@ -155,5 +161,51 @@ fun NexisTheme(content: @Composable () -> Unit) {
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides palette) {
         MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes, content = content)
+    }
+}
+
+/** Les icônes de la barre d'état (l'heure, le réseau, la batterie) en blanc
+ * (`light` vrai) ou en marine, tant que cet écran est montré ; l'écran
+ * suivant reprend le réglage d'avant. L'espace entreprise est marine jusqu'en
+ * haut de l'écran (plainte de Ben du 2026-12-24 : la barre paraissait coupée
+ * en deux couleurs). */
+@androidx.compose.runtime.Composable
+fun StatusBarIcons(light: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (view.isInEditMode) return
+    androidx.compose.runtime.DisposableEffect(light) {
+        var context = view.context
+        while (context is android.content.ContextWrapper && context !is android.app.Activity) context = context.baseContext
+        val window = (context as? android.app.Activity)?.window
+        if (window == null) {
+            onDispose { }
+        } else {
+            val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
+            val before = controller.isAppearanceLightStatusBars
+            controller.isAppearanceLightStatusBars = !light
+            onDispose { controller.isAppearanceLightStatusBars = before }
+        }
+    }
+}
+
+/** Les icônes de la barre de navigation du téléphone (tout en bas) en blanc
+ * (`light` vrai) tant que cet écran est montré, sur la barre d'onglets marine
+ * de l'espace entreprise. */
+@androidx.compose.runtime.Composable
+fun NavigationBarIcons(light: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (view.isInEditMode) return
+    androidx.compose.runtime.DisposableEffect(light) {
+        var context = view.context
+        while (context is android.content.ContextWrapper && context !is android.app.Activity) context = context.baseContext
+        val window = (context as? android.app.Activity)?.window
+        if (window == null) {
+            onDispose { }
+        } else {
+            val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
+            val before = controller.isAppearanceLightNavigationBars
+            controller.isAppearanceLightNavigationBars = !light
+            onDispose { controller.isAppearanceLightNavigationBars = before }
+        }
     }
 }

@@ -177,7 +177,7 @@
   "offService": "Nazali na mosala te",
   "inServiceSub": "Ozali kozwa bosengi ya {communes}",
   "offServiceSub": "Ozali kozwa bosengi ya sika te",
-  "offServiceHint": "Fungola « Nazali na mosala » mpo na kozwa bosengi ya basombi.",
+  "offServiceHint": "Simba « Hors service » na likolo mpo na kozwa basenga lisusu.",
   "andList": "{head} mpe {last}",
   "securedUntilConfirm": "{amount} ebatelami, ekopesama soki mosombi andimi",
   "newRequests": "Bosengi ya sika",
@@ -400,6 +400,7 @@
   "notifChannelMissions": "Misala mpe mbongo",
   "noNotifications": "Nsango moko te mpo na sikoyo. Tokoyebisa yo awa mpo na ba devis, ba mosala mpe mbongo na yo.",
   "notificationsLoadFailed": "Tokoki te kozwa ba notification. Tala connexion na yo.",
+  "offlineTitle": "Internet ezali te",
   "notificationUnread": "Etángami te",
   "notifWhatTitle": "Oyo NexisHub etindelaka yo",
   "notifQuotes": "Ba devis mpe biyano",
@@ -793,6 +794,18 @@
   "reqMode": "Ndenge",
   "reqPlace": "Ndako",
   "reqSentText": "Basali ya mosala oyo bayebisami. Ba devis na bango ekoya na mabondeli na yo.",
+  "missionDoneTitle": "Mosala esili",
+  "missionDoneText": "Matondo mpo na bondimi. Okozwa mosala oyo na « Esili ».",
+  "missionDoneBack": "Zonga na misala na ngai",
+  "reviewLeave": "Tika makanisi",
+  "reviewTitle": "Makanisi na yo na {name}",
+  "reviewQuestion": "Mosala ekendeki boni ?",
+  "reviewStar": "{count} na 5",
+  "reviewHint": "Ndimbola moko (esengeli te)",
+  "reviewSend": "Tinda makanisi na ngai",
+  "reviewFailed": "Makanisi etindami te. Meka lisusu.",
+  "reviewThanksTitle": "Matondo mpo na makanisi na yo",
+  "reviewThanksText": "Esalisi bakiliya mosusu kopona mosali.",
   "reqModeWhy": "Soki mosala ezali na esika, mosali akoya na adresse na yo. Soki ezali na mosika, mosala ekosalema na Internet to na telefone, mpe mosali akoya te. Okomona liponi oyo kaka soki mosala yango ekoki kosalema na ndenge nyonso mibale.",
   "reqPlaceWhy": "Lolenge ya ndako esalisaka biso tózwa mosali oyo asalaka na esika ya ndenge wana. Esalisaka mpe mosali ayeba liboso ndenge ya kokɔta mpe bisaleli oyo asengeli komema.",
   "reqWhyTitle": "Mpo na nini motuna oyo ?",
@@ -872,6 +885,7 @@
   "teamMismatchPay": "Kofuta mission {mission} na mbongo oyo ?",
   "teamSwitchOpenCollections": "Kofungola lisusu kozwa mbongo ?",
   "teamSwitchOpenPayouts": "Kofungola lisusu kotinda mbongo ?",
+  "teamSwitchOpenService": "Kozongisa NexisHub na mosala ?",
   "teamRowSend": "Kotinda",
   "teamRowTo": "Epai ya",
   "teamRowFrom": "Uta",
@@ -882,5 +896,83 @@
   "teamRowShare": "Eteni ya mosali",
   "teamRowAsked": "Esengami",
   "teamRowReceived": "Ezwami",
-  "teamRowMission": "Mission"
+  "teamRowMission": "Mission",
+  "profileSwitchTitle": "Kobongola profil",
+  "profilePassing": "Tozali kokende na profil na yo ya {kind}",
+  "@profilePassing": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "profileNow": "Ozali na profil na yo ya {kind}",
+  "@profileNow": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "oneMoment": "Zela moke…",
+  "profileKindClient": "mosombi",
+  "profileKindProvider": "mosali",
+  "profileKindOrg": "kompani",
+  "spaceOrg": "Kompani",
+  "profileNewMission": "Mosala 1 ya sika",
+  "profileNewMissions": "Misala {count} ya sika",
+  "@profileNewMissions": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "profileSwitchHint": "Simba mpo na kobongola profil",
+  "servicePausedTitle": "Ozali na pause",
+  "servicePausedSub": "Basombi bamonaka yo te sikoyo.",
+  "servicePauseHour": "Pause ya ngonga moko",
+  "servicePauseHourSub": "Basenga ekozongela na {time}",
+  "@servicePauseHourSub": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "servicePauseMorning": "Pause tii lobi na tongo",
+  "servicePauseMorningSub": "Kozongela na {time}",
+  "@servicePauseMorningSub": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "serviceStop": "Kozwa lisusu basenga te",
+  "serviceStopSub": "Tii okozongela",
+  "serviceStopHold": "Tia mosapi mpe tika yango mpo na kotelemisa",
+  "serviceResume": "Kozongela sikoyo",
+  "serviceResumeSub": "Basenga ekoya noki",
+  "serviceInSettings": "Kobongola na ba réglages",
+  "servicePausedUntil": "Pause · {time}",
+  "@servicePausedUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "receiveRequests": "Kozwa basenga",
+  "settingsTitle": "Ba réglages",
+  "profileVerified": "Endimami",
+  "profileStatWallet": "Ezali",
+  "profileStatHeld": "{amount} ebatelami sikoyo",
+  "@profileStatHeld": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  }
 }

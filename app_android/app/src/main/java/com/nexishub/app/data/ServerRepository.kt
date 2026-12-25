@@ -382,6 +382,7 @@ class ServerRepository(
     override suspend fun payAccounts(): List<PayAccount> = notYet()
     override suspend fun pay(missionId: Int, quoteId: Int, operator: MobileOperator): Mission = notYet()
     override suspend fun confirmDone(missionId: Int): Mission = notYet()
+    override suspend fun reviewMission(missionId: Int, rating: Int, comment: String): Mission = notYet()
     override suspend fun dispute(missionId: Int): Dispute? = notYet()
     override suspend fun reportProblem(missionId: Int, reason: DisputeReason, text: String): Dispute = notYet()
     override suspend fun providerHome(): ProviderHome = notYet()
@@ -511,10 +512,10 @@ class ServerRepository(
                         from = listOfNotNull(intent.optStringOrNull("operator"), intent.optStringOrNull("phone")).joinToString(" "),
                     )
                 }
-                "switch_open" -> TeamDecision.SwitchOpen(
-                    collections = details.getString("switch") == "collections",
-                    reason = details.optStringOrNull("reason") ?: "",
-                )
+                // Un interrupteur inconnu de cette version : rien à confirmer à l'aveugle.
+                "switch_open" -> SwitchName.fromServer(details.optStringOrNull("switch"))
+                    ?.let { TeamDecision.SwitchOpen(name = it, reason = details.optStringOrNull("reason") ?: "") }
+                    ?: TeamDecision.Unavailable
                 else -> TeamDecision.Unavailable
             }
         }

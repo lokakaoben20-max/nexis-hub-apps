@@ -1,5 +1,9 @@
 package com.nexishub.app.screens
 
+import com.nexishub.app.ui.StatusBarIcons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.HeadsetMic
+import com.nexishub.app.ui.LocalOrgSpace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +24,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.AddBusiness
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
@@ -29,6 +43,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.nexishub.app.data.ProviderStatus
 import com.nexishub.app.data.AppFeature
@@ -66,9 +81,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -106,6 +118,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nexishub.app.AppModel
+import com.nexishub.app.ui.NexisChoix
+import com.nexishub.app.ui.NexisRowIcon
 import com.nexishub.app.ui.Illustration
 import com.nexishub.app.ui.IllustrationImage
 import com.nexishub.app.ui.rememberReduceMotion
@@ -117,6 +131,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.animation.animateColorAsState
+import com.nexishub.app.data.ProfileSpace
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.key
@@ -147,6 +167,15 @@ import com.nexishub.app.data.Wallet
 import com.nexishub.app.ui.InfoNote
 import com.nexishub.app.ui.ComingSoonContent
 import com.nexishub.app.ui.InitialsAvatar
+import com.nexishub.app.ui.Bulle
+import com.nexishub.app.ui.NexisBarreOnglets
+import com.nexishub.app.ui.Onglet
+import com.nexishub.app.ui.OngletItem
+import com.nexishub.app.ui.BulleIcone
+import com.nexishub.app.ui.bulleGelee
+import com.nexishub.app.ui.bulleReflet
+import com.nexishub.app.ui.rememberGeste
+import androidx.compose.ui.graphics.SolidColor
 import com.nexishub.app.ui.LocalPalette
 import com.nexishub.app.ui.Nexis
 import com.nexishub.app.ui.NexisPalette
@@ -183,6 +212,12 @@ fun Shell(start: Capture?) {
             else -> Unit
         }
         if (start?.picker == true) app.pickService()
+        if (start == Capture.PROFILE_SWITCH) app.switchingProfile = true
+        if (start == Capture.PROFILE_SETTINGS) app.settingsOpen = true
+        if (start == Capture.PROFILE_PASS) {
+            app.loadProfileSpaces()
+            app.profilePassing = app.profileSpaces.firstOrNull { it.space == ProfileSpace.Provider } ?: app.profileSpaces.firstOrNull()
+        }
     }
     // Notifications push : le serveur a le jeton de ce téléphone tant que la
     // personne est connectée et que le téléphone les affiche ; vérifié à
@@ -251,88 +286,144 @@ fun Shell(start: Capture?) {
             try { delay(durationMs) } finally { fabOpen = false }
         }
     }
-    LaunchedEffect(showFab, hasMissions) {
-        if (!showFab || !hasMissions) return@LaunchedEffect
+    // « Demander un service » en bas à droite (choix de Ben du 2026-12-25,
+    // maquette « Bouton en bas à droite NexisHub ») : à chaque arrivée sur
+    // l'Accueil ou Missions, il s'allonge 3 secondes, puis encore trois fois
+    // toutes les 90 secondes ; il se replie dès qu'on fait défiler.
+    LaunchedEffect(showFab, tab) {
+        if (!showFab) return@LaunchedEffect
         delay(FAB_FIRST_HINT_MS)
-        while (hintsShown < FAB_MAX_HINTS) {
-            hintsShown++
+        repeat(FAB_MAX_HINTS) { round ->
+            if (round > 0) delay(FAB_HINT_EVERY_MS)
             openFabFor(FAB_HINT_SHOWN_MS)
-            delay(FAB_HINT_SHOWN_MS + FAB_HINT_EVERY_MS)
+            delay(FAB_HINT_SHOWN_MS)
+        }
+    }
+    val foldOnScroll = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if (available.y != 0f && fabOpen) {
+                    hintJob?.cancel()
+                    fabOpen = false
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
         }
     }
 
+    // Barre Nexis (choix de Ben du 2026-12-23) : icônes pleines ou au trait,
+    // et une bulle de verre qui glisse d'un onglet à l'autre (ui/Onglets.kt).
     val items = listOf(
-        Triple(app.t("navHome"), Icons.Rounded.Home, Icons.Outlined.Home),
-        Triple(app.t("navMissions"), Icons.AutoMirrored.Rounded.ListAlt, Icons.AutoMirrored.Rounded.ListAlt),
-        Triple(app.t("navWallet"), Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
-        Triple(app.t("navProfile"), Icons.Rounded.AccountCircle, Icons.Outlined.AccountCircle),
+        OngletItem(0, app.t("navHome"), Onglet.ACCUEIL),
+        OngletItem(1, app.t("navMissions"), Onglet.MISSIONS),
+        OngletItem(2, app.t("navWallet"), Onglet.PORTEFEUILLE),
+        OngletItem(3, app.t("navProfile"), Onglet.PROFIL),
     )
-    MissionFlowHost(flow) {
-        Scaffold(
-            containerColor = p.bg,
-            bottomBar = {
-                NavigationBar(containerColor = p.surface) {
-                    items.forEachIndexed { index, (label, selected, idle) ->
-                        if (shown(index)) NavigationBarItem(
-                            selected = tab == index,
-                            onClick = { tab = index },
-                            icon = { Icon(if (tab == index) selected else idle, contentDescription = null) },
-                            label = { Text(label, style = body(12, if (tab == index) FontWeight.SemiBold else FontWeight.Medium), maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = p.accent, selectedTextColor = p.accent,
-                                indicatorColor = p.soft, unselectedIconColor = p.muted, unselectedTextColor = p.muted,
-                            ),
+    // Espace entreprise : le marine du portefeuille partout dans l'espace.
+    androidx.compose.runtime.CompositionLocalProvider(LocalOrgSpace provides (app.orgSpaceId != null)) {
+        MissionFlowHost(flow) {
+            Scaffold(
+                containerColor = p.bg,
+                bottomBar = {
+                    // La barre prend la couleur du profil ouvert : bleu client,
+                    // le même bleu pour le prestataire, marine entreprise.
+                    NexisBarreOnglets(
+                        items.filter { shown(it.index) }, tab, tint = app.currentSpace.tint(),
+                        navy = app.orgSpaceId != null,
+                        // Deux touchers sur le Profil : « Changer de profil », comme sur Facebook.
+                        onDoubleTap = { if (it == 3 && app.profileSpaces.size > 1) app.switchingProfile = true },
+                        onSelect = { tab = it },
+                    )
+                },
+                floatingActionButton = {
+                    if (showFab) {
+                        val label = kept?.let { app.t("reqResumeKept", "service" to it.serviceName(app.language)) }
+                            ?: app.t("requestService")
+                        var plusTaps by remember { mutableIntStateOf(0) }
+                        val plusT by rememberGeste(plusTaps)
+                        ExtendedFloatingActionButton(
+                            onClick = { plusTaps++; app.pickService(kept?.let { RequestResumption.Kept(it) }) },
+                            expanded = fabOpen || kept != null,
+                            icon = {
+                                if (kept != null) {
+                                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null)
+                                } else {
+                                    // Le plus « Bulle de verre » tourne d'un demi-tour au toucher.
+                                    BulleIcone(
+                                        Bulle.PLUS, plusT, size = 24.dp, brush = SolidColor(Color.White),
+                                        modifier = if (fabOpen) Modifier else Modifier.semantics { contentDescription = label },
+                                    )
+                                }
+                            },
+                            text = { Text(label, style = body(15, FontWeight.SemiBold), maxLines = 1) },
+                            containerColor = Nexis.brand,
+                            contentColor = Color.White,
+                            shape = RoundedCornerShape(20.dp),
                         )
                     }
-                }
-            },
-            floatingActionButton = {
-                if (showFab) {
-                    val label = kept?.let { app.t("reqResumeKept", "service" to it.serviceName(app.language)) }
-                        ?: app.t("requestService")
-                    ExtendedFloatingActionButton(
-                        onClick = { app.pickService(kept?.let { RequestResumption.Kept(it) }) },
-                        expanded = fabOpen || kept != null,
-                        icon = {
-                            Icon(
-                                if (kept != null) Icons.AutoMirrored.Rounded.Redo else Icons.Rounded.Add,
-                                contentDescription = if (fabOpen || kept != null) null else label,
-                            )
+                },
+            ) { padding ->
+                Box(
+                    Modifier.padding(bottom = padding.calculateBottomPadding())
+                        .nestedScroll(foldOnScroll)
+                        // Seules les touches qui ne tombent sur aucun bouton arrivent ici.
+                        .pointerInput(showFab) {
+                            detectTapGestures {
+                                if (showFab && confusedTaps.onTap(SystemClock.uptimeMillis())) openFabFor(FAB_CONFUSED_SHOWN_MS)
+                            }
                         },
-                        text = { Text(label, style = body(15, FontWeight.SemiBold), maxLines = 1) },
-                        containerColor = Nexis.brand,
-                        contentColor = Color.White,
-                        shape = RoundedCornerShape(20.dp),
-                    )
-                }
-            },
-        ) { padding ->
-            Box(
-                Modifier.padding(bottom = padding.calculateBottomPadding())
-                    // Seules les touches qui ne tombent sur aucun bouton arrivent ici.
-                    .pointerInput(showFab) {
-                        detectTapGestures {
-                            if (showFab && confusedTaps.onTap(SystemClock.uptimeMillis())) openFabFor(FAB_CONFUSED_SHOWN_MS)
-                        }
-                    },
-            ) {
-                val orgId = app.orgSpaceId
-                when {
-                    orgId != null && tab == 0 -> OrgHomeTab(orgId, onTab = { tab = it })
-                    orgId != null && tab == 1 -> OrgMissionsTab(orgId)
-                    orgId != null && tab == 2 -> OrgWalletTab(orgId)
-                    orgId != null -> OrgProfileTab(orgId)
-                    tab == 0 && app.providerSpace -> ProviderHomeTab(onTab = { tab = it })
-                    tab == 0 -> HomeTab(
-                        onPick = { app.pickService() }, onTab = { tab = it }, onComingSoon = { comingSoon = it },
-                        onMissions = { hasMissions = it },
-                    )
-                    tab == 1 && app.providerSpace -> ProviderMissionsTab()
-                    tab == 1 -> MissionsTab(onMissions = { hasMissions = it })
-                    tab == 2 -> WalletTab()
-                    else -> ProfileTab(onComingSoon = { comingSoon = it })
+                ) {
+                    val orgId = app.orgSpaceId
+                    when {
+                        orgId != null && tab == 0 -> OrgHomeTab(orgId, onTab = { tab = it })
+                        orgId != null && tab == 1 -> OrgMissionsTab(orgId)
+                        orgId != null && tab == 2 -> OrgWalletTab(orgId)
+                        orgId != null -> OrgProfileTab(orgId)
+                        tab == 0 && app.providerSpace -> ProviderHomeTab(onTab = { tab = it })
+                        tab == 0 -> HomeTab(
+                            onPick = { app.pickService() }, onTab = { tab = it }, onComingSoon = { comingSoon = it },
+                            onMissions = { hasMissions = it },
+                        )
+                        tab == 1 && app.providerSpace -> ProviderMissionsTab()
+                        tab == 1 -> MissionsTab(onMissions = { hasMissions = it })
+                        tab == 2 -> WalletTab()
+                        else -> ProfileTab(onComingSoon = { comingSoon = it })
+                    }
                 }
             }
+        }
+    }
+    // « Changer de profil » (la carte du Profil, l'avatar des accueils, le
+    // double toucher sur l'onglet Profil) s'ouvre par-dessus tout, depuis
+    // NexisRoot, pour sortir de l'endroit touché.
+    // Les profils de la personne, pour l'avatar, le point rouge et le double toucher.
+    LaunchedEffect(app.revision) { app.loadProfileSpaces() }
+    LaunchedEffect(app.orgCreateRequested) {
+        if (!app.orgCreateRequested) return@LaunchedEffect
+        // « Créer un espace entreprise » se fait depuis le Profil du compte.
+        if (app.orgSpaceId != null || app.providerSpace) {
+            app.openClientSpace()
+            kotlinx.coroutines.delay(80)
+        }
+        tab = 3
+    }
+    AnimatedVisibility(app.profilePassing != null, enter = fadeIn(), exit = fadeOut()) {
+        var shownItem by remember { mutableStateOf(app.profilePassing) }
+        app.profilePassing?.let { shownItem = it }
+        shownItem?.let { ProfilePassScreen(it) }
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        AnimatedVisibility(
+            app.profileToast != null,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+        ) {
+            var shownToast by remember { mutableStateOf(app.profileToast.orEmpty()) }
+            app.profileToast?.let { shownToast = it }
+            ProfileToast(shownToast, app.currentSpace.tint())
         }
     }
     if (app.pickingService) {
@@ -351,8 +442,8 @@ fun Shell(start: Capture?) {
 /** Quand « Demander un service » s'ouvre pour se présenter : la première
  * fois quelques secondes après l'arrivée, puis toutes les 90 secondes, au
  * plus quatre fois par ouverture de l'app. */
-private const val FAB_FIRST_HINT_MS = 5_000L
-private const val FAB_HINT_SHOWN_MS = 3_500L
+private const val FAB_FIRST_HINT_MS = 600L
+private const val FAB_HINT_SHOWN_MS = 3_000L
 private const val FAB_HINT_EVERY_MS = 90_000L
 private const val FAB_MAX_HINTS = 4
 private const val FAB_CONFUSED_SHOWN_MS = 4_000L
@@ -383,12 +474,54 @@ private suspend fun captureDraft(app: AppModel): ServiceRequestDraft? {
     )
 }
 
-/** Grand titre en Unbounded qui se replie au défilement. */
+/** Barre plate du haut de chaque onglet, assortie à la barre d'onglets du
+ * bas (choix de Ben du 2026-12-23 : maquette « Barre du haut NexisHub », puis
+ * « sur tous les onglets »). flat = false garde l'ancien grand titre en
+ * Unbounded qui se replie au défilement. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TabScaffold(heading: String, actions: @Composable () -> Unit = {}, content: @Composable (PaddingValues) -> Unit) {
+fun TabScaffold(
+    heading: String,
+    actions: @Composable () -> Unit = {},
+    flat: Boolean = true,
+    content: @Composable (PaddingValues) -> Unit,
+) {
     val p = LocalPalette.current
+    val org = LocalOrgSpace.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    if (flat) {
+        Scaffold(
+            containerColor = p.bg,
+            topBar = {
+                // Espace entreprise : la barre prend le marine du portefeuille,
+                // jusqu'en haut de l'écran, avec l'heure et la batterie en blanc.
+                if (org) StatusBarIcons(light = true)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .then(if (org) Modifier.background(Nexis.orgGradient) else Modifier.background(p.surface))
+                        .statusBarsPadding(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().height(60.dp)
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            heading, style = title(20, color = if (org) Color.White else p.ink), maxLines = 1,
+                            modifier = Modifier.weight(1f).semantics { this.heading() },
+                        )
+                        actions()
+                    }
+                    if (!org) HorizontalDivider(thickness = 0.5.dp, color = p.line)
+                }
+            },
+            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+        ) { inner ->
+            // Un peu d'air entre la barre et la première carte.
+            content(PaddingValues(top = inner.calculateTopPadding() + 14.dp, bottom = inner.calculateBottomPadding()))
+        }
+        return
+    }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = p.bg,
@@ -417,7 +550,7 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
     var loaded by remember { mutableStateOf(false) }
     var showDone by rememberSaveable { mutableStateOf(false) }
     var notifications by remember { mutableStateOf(NotificationPage.EMPTY) }
-    var showNotifications by remember { mutableStateOf(app.capture == "notifications-empty") }
+    var showNotifications by remember { mutableStateOf(app.capture == "notifications-empty" || app.capture == "notifications-offline") }
     LiveRefresh {
         profile = attempt { app.repository.profile() } ?: profile
         if (app.has(AppFeature.MONEY)) wallet = attempt { app.repository.wallet() } ?: wallet
@@ -436,21 +569,38 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
 
     TabScaffold(
         greeting,
+        flat = true,
         actions = {
-            // La cloche : un point rouge quand une notification n'a pas été lue.
+            // La cloche : un point rouge quand une notification n'a pas été lue,
+            // et elle sonne seule tant qu'il en reste (choix de Ben du 2026-12-23).
             if (app.has(AppFeature.BELL)) {
-                IconButton(onClick = { showNotifications = true }) {
-                    BadgedBox(badge = { if (notifications.unreadCount > 0) Badge(containerColor = Nexis.danger) }) {
-                        Icon(Icons.Outlined.Notifications, contentDescription = app.t("notifications"), tint = p.ink)
+                var bellTaps by remember { mutableIntStateOf(0) }
+                val unread = notifications.unreadCount > 0
+                val bellT by rememberGeste(bellTaps, sonne = unread)
+                IconButton(
+                    onClick = { bellTaps++; showNotifications = true },
+                    modifier = Modifier.semantics { contentDescription = app.t("notifications") },
+                ) {
+                    BadgedBox(badge = { if (unread) Badge(containerColor = Nexis.danger) }) {
+                        BulleIcone(Bulle.CLOCHE, bellT, size = 24.dp, brush = SolidColor(p.ink))
                     }
                 }
             }
-            // Le rond du profil (initiales tant qu'il n'y a pas de photo) mène à l'onglet Profil.
+            // Le rond du profil (initiales tant qu'il n'y a pas de photo) ouvre
+            // « Changer de profil » quand la personne en a plusieurs, le Profil sinon.
             profile?.let { me ->
+                LaunchedEffect(app.revision) { app.loadProfileSpaces() }
+                val canSwitch = app.profileSpaces.size > 1
                 IconButton(
-                    onClick = { onTab(3) },
-                    modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = app.t("navProfile") },
-                ) { InitialsAvatar(me.initials, size = 34.dp) }
+                    onClick = { if (canSwitch) app.switchingProfile = true else onTab(3) },
+                    modifier = Modifier.padding(end = 8.dp).semantics {
+                        contentDescription = app.t(if (canSwitch) "profileSwitchTitle" else "navProfile")
+                    },
+                ) {
+                    BadgedBox(badge = { if (app.otherSpacesNews > 0) Badge(containerColor = Nexis.newBadge) }) {
+                        InitialsAvatar(me.initials, size = 34.dp)
+                    }
+                }
             }
         },
     ) { padding ->
@@ -462,10 +612,10 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
                 item { WalletCard(wallet) }
                 item {
                     Row(Modifier.fillMaxWidth()) {
-                        QuickAction(Icons.Rounded.Apps, app.t("actionServices"), onPick)
-                        QuickAction(Icons.Rounded.Upload, app.t("actionWithdraw")) { onComingSoon(app.t("actionWithdraw")) }
-                        QuickAction(Icons.Rounded.History, app.t("actionHistory")) { onTab(2) }
-                        QuickAction(Icons.Rounded.MoreHoriz, app.t("actionMore")) { onComingSoon(app.t("actionMore")) }
+                        QuickAction(Bulle.SERVICES, app.t("actionServices"), onPick)
+                        QuickAction(Bulle.RETRAIT, app.t("actionWithdraw")) { onComingSoon(app.t("actionWithdraw")) }
+                        QuickAction(Bulle.HISTORIQUE, app.t("actionHistory")) { onTab(2) }
+                        QuickAction(Bulle.PLUS_ACTIONS, app.t("actionMore")) { onComingSoon(app.t("actionMore")) }
                     }
                 }
             }
@@ -547,15 +697,46 @@ private fun MissionList(missions: List<Mission>, p: NexisPalette, outgoing: Outg
 @Composable
 private fun OngoingDoneSwitch(showDone: Boolean, onChange: (Boolean) -> Unit) {
     val app = LocalApp.current
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        listOf(false to app.t("tabOngoing"), true to app.t("tabDone")).forEachIndexed { index, (value, label) ->
-            SegmentedButton(
-                selected = showDone == value,
-                onClick = { onChange(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                label = { Text(label, style = body(14, FontWeight.SemiBold)) },
-            )
+    NexisChoix(listOf(false to app.t("tabOngoing"), true to app.t("tabDone")), showDone) { value -> onChange(value) }
+}
+
+/** Action rapide « Bulle de verre » : la bulle rebondit, un reflet passe et
+ * l'icône fait son geste au toucher (maquette du 2026-12-23). */
+@Composable
+fun androidx.compose.foundation.layout.RowScope.QuickAction(bulle: Bulle, label: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val org = LocalOrgSpace.current
+    var taps by remember { mutableIntStateOf(0) }
+    val t by rememberGeste(taps)
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClickLabel = label) { taps++; onClick() }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (org) {
+            // Espace entreprise : carré marine en relief, icône blanche.
+            Box(
+                Modifier.size(54.dp).bulleGelee(t)
+                    .drawBehind {
+                        drawRoundRect(Color.Black, topLeft = Offset(0f, 3.dp.toPx()), cornerRadius = CornerRadius(18.dp.toPx()))
+                    }
+                    .clip(shape).background(Nexis.orgGradient, shape),
+                contentAlignment = Alignment.Center,
+            ) {
+                BulleIcone(bulle, t, size = 24.dp, brush = SolidColor(Color.White))
+            }
+        } else {
+            Box(
+                Modifier.size(54.dp).bulleGelee(t).clip(shape).background(p.soft, shape).bulleReflet(t),
+                contentAlignment = Alignment.Center,
+            ) {
+                BulleIcone(bulle, t, size = 24.dp)
+            }
         }
+        Text(label, style = body(12, FontWeight.Medium, p.ink), textAlign = TextAlign.Center, maxLines = 2)
     }
 }
 
@@ -567,8 +748,15 @@ fun androidx.compose.foundation.layout.RowScope.QuickAction(icon: ImageVector, l
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(54.dp).background(p.soft, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(22.dp))
+        val org = LocalOrgSpace.current
+        Box(
+            Modifier.size(54.dp).then(
+                if (org) Modifier.background(Nexis.orgGradient, RoundedCornerShape(18.dp))
+                else Modifier.background(p.soft, RoundedCornerShape(18.dp)),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (org) Color.White else p.accent, modifier = Modifier.size(22.dp))
         }
         Text(label, style = body(12, FontWeight.Medium, p.ink), textAlign = TextAlign.Center, maxLines = 2)
     }
@@ -685,6 +873,8 @@ private fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPa
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    // Échec dû à l'absence de réseau (et non à un refus du serveur).
+    var offline by remember { mutableStateOf(false) }
     // `page` peut changer pendant un appel : on lit toujours la dernière.
     val current by rememberUpdatedState(page)
 
@@ -693,9 +883,11 @@ private fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPa
         try {
             onChange(app.repository.notifications())
             failed = false
+            offline = false
         } catch (error: NexisRefusal) {
             // Hors ligne : on garde ce qui est montré, avec « Réessayer ».
             failed = true
+            offline = error.code == "offline"
         } finally {
             loading = false
         }
@@ -734,8 +926,8 @@ private fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPa
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    IllustrationImage(Illustration.AUCUNE_NOTIFICATION, 200.dp)
-                    Text(app.t("notifications"), style = title(20, color = p.ink), textAlign = TextAlign.Center)
+                    IllustrationImage(if (offline) Illustration.PAS_DE_CONNEXION else Illustration.AUCUNE_NOTIFICATION, 200.dp)
+                    Text(app.t(if (offline) "offlineTitle" else "notifications"), style = title(20, color = p.ink), textAlign = TextAlign.Center)
                     Text(
                         app.t(if (failed) "notificationsLoadFailed" else "noNotifications"),
                         style = body(16, color = p.muted), textAlign = TextAlign.Center,
@@ -939,7 +1131,6 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
     var devicesCount by remember { mutableStateOf(1) }
     var worksAsked by remember { mutableStateOf(false) }
     var orgs by remember { mutableStateOf(emptyList<Organization>()) }
-    var switching by remember { mutableStateOf(false) }
     var team by remember { mutableStateOf(false) }
     val hasOrgs = orgs.any { it.isOpen }
     LaunchedEffect(app.revision) {
@@ -949,61 +1140,69 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
         team = attempt { app.repository.isTeamMember() } ?: team
         if (app.has(AppFeature.PROVIDER)) worksAsked = attempt { app.repository.portfolioRequest() } != null
     }
-    TabScaffold(app.t("navProfile"), actions = { LanguageMenu() }) { padding ->
+    LaunchedEffect(app.orgCreateRequested) {
+        if (!app.orgCreateRequested) return@LaunchedEffect
+        app.orgCreateRequested = false
+        flow.push(MissionRoute.OrgCreate)
+    }
+    val scope = rememberCoroutineScope()
+    ProfileSettingsSheet(isProvider = profile?.isProvider == true, devicesCount = devicesCount) { route ->
+        scope.launch {
+            kotlinx.coroutines.delay(300)
+            flow.push(route)
+        }
+    }
+    TabScaffold(
+        app.t("navProfile"),
+        actions = {
+            // L'aide et les réglages en haut, sur le modèle choisi par Ben (2026-12-23).
+            if (app.has(AppFeature.HELP)) {
+                IconButton(onClick = { flow.push(MissionRoute.Help) }, modifier = Modifier.semantics { contentDescription = app.t("help") }) {
+                    Icon(Icons.Rounded.HeadsetMic, contentDescription = null, tint = p.ink)
+                }
+            }
+            IconButton(onClick = { app.settingsOpen = true }, modifier = Modifier.semantics { contentDescription = app.t("settingsTitle") }) {
+                Icon(Icons.Rounded.Settings, contentDescription = null, tint = p.ink)
+            }
+        },
+    ) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = padding.calculateTopPadding(), bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             profile?.let { me ->
+                // Le haut du Profil : grand avatar, étiquettes, « Changer de
+                // profil », « Modifier », puis les chiffres.
                 item {
-                    Row(Modifier.fillMaxWidth().nexisCard(p).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Démonstration : un appui long remet le parcours à zéro.
-                        Box(Modifier.pointerInput(Unit) {
-                            detectTapGestures(onLongPress = {
-                                (app.repository as? DemoRepository)?.resetDemo()
-                                app.dataChanged()
-                            })
-                        }) { InitialsAvatar(me.initials) }
-                        Spacer(Modifier.width(16.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${me.firstName} ${me.lastName}", style = title(19, color = p.ink))
-                            Text("+243 ${DrcPhone.parse(me.phone).formatted} · ${me.commune}", style = body(14, color = p.muted))
-                            Text(
-                                app.t(
-                                    when {
-                                        me.providerStatus == ProviderStatus.PENDING -> "providerPending"
-                                        app.providerSpace -> "spaceProvider"
-                                        else -> "clientBadge"
-                                    },
-                                ),
-                                style = body(12, FontWeight.SemiBold, p.softInk),
-                                modifier = Modifier.background(p.soft, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
+                    ProfileHero(
+                        me,
+                        onEdit = { flow.push(MissionRoute.ProfileInfo) },
+                        onPhoto = { flow.push(MissionRoute.ProfileInfo) },
+                        // Démonstration : un appui long sur l'avatar remet le parcours à zéro.
+                        onLongPress = {
+                            (app.repository as? DemoRepository)?.resetDemo()
+                            app.dataChanged()
+                        },
+                    )
                 }
             }
             if (profile?.providerStatus == ProviderStatus.PENDING) {
                 item { InfoNote(app.t("providerPendingHint"), icon = Icons.Rounded.HourglassTop) }
             }
-            if (profile?.isProvider == true) item { SpaceSwitch() }
             item {
-                SettingsGroup(p, buildList {
-                    if (app.has(AppFeature.NOTIFICATIONS)) {
-                        add(SettingsRow(app.t("notifications"), app.t("notificationsSub")) { flow.push(MissionRoute.NotificationSettings) })
-                    }
-                    add(SettingsRow(app.t("myDevices"), app.plural("devicesCount", devicesCount)) { flow.push(MissionRoute.Devices) })
-                    add(SettingsRow(app.t("securityRow"), app.t("securityRowSub")) { flow.push(MissionRoute.Security) })
-                    if (app.has(AppFeature.HELP)) {
-                        add(SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub")) { flow.push(MissionRoute.Help) })
-                    }
-                })
+                // Langue, notifications, appareils et sécurité sont dans les
+                // réglages (la roue en haut).
+                if (app.has(AppFeature.HELP)) {
+                    SettingsGroup(p, listOf(
+                        SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub"), icon = Icons.AutoMirrored.Rounded.Help) { flow.push(MissionRoute.Help) },
+                    ))
+                }
             }
             if (team) {
                 // Admins NexisHub seulement : la console d'équipe et ses confirmations.
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("teamSpace"), app.t("teamSpaceSub")) { flow.push(MissionRoute.Team) },
+                        SettingsRow(app.t("teamSpace"), app.t("teamSpaceSub"), icon = Icons.Rounded.AdminPanelSettings) { flow.push(MissionRoute.Team) },
                     ))
                 }
             }
@@ -1012,14 +1211,14 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
             } else if (profile != null && profile?.providerStatus == null) {
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("becomeProvider"), app.t("becomeProviderSub")) { flow.push(MissionRoute.BecomeProvider) },
+                        SettingsRow(app.t("becomeProvider"), app.t("becomeProviderSub"), icon = Icons.Rounded.Work) { flow.push(MissionRoute.BecomeProvider) },
                     ))
                 }
             } else if (profile != null) {
                 // Preuves de réalisations : vues seulement par l'équipe.
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("myWorks"), app.t(if (worksAsked) "worksAskedShort" else "myWorksSub")) {
+                        SettingsRow(app.t("myWorks"), app.t(if (worksAsked) "worksAskedShort" else "myWorksSub"), icon = Icons.Rounded.PhotoLibrary) {
                             flow.push(MissionRoute.Works)
                         },
                     ))
@@ -1030,21 +1229,20 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                     // Une demande en cours, l'espace à changer, et la création d'un nouvel espace.
                     SettingsGroup(p, buildList {
                         orgs.filter { !it.isOpen }.forEach { org ->
-                            add(SettingsRow(org.shortName, app.t(if (org.status == OrgStatus.CORRECTION) "orgFixTitle" else "orgTimeReview")) {
+                            add(SettingsRow(org.shortName, app.t(if (org.status == OrgStatus.CORRECTION) "orgFixTitle" else "orgTimeReview"), icon = Icons.Rounded.Business) {
                                 flow.push(MissionRoute.OrgStatus(org.id))
                             })
                         }
-                        if (hasOrgs) add(SettingsRow(app.t("orgSwitchRow"), app.t("orgSwitchRowSub")) { switching = true })
-                        add(SettingsRow(app.t("orgCreateRow"), app.t("orgCreateRowSub")) { flow.push(MissionRoute.OrgCreate) })
+                        if (hasOrgs) add(SettingsRow(app.t("orgSwitchRow"), app.t("orgSwitchRowSub"), icon = Icons.Rounded.SwapHoriz) { app.switchingProfile = true })
+                        add(SettingsRow(app.t("orgCreateRow"), app.t("orgCreateRowSub"), icon = Icons.Rounded.AddBusiness) { flow.push(MissionRoute.OrgCreate) })
                     })
                 }
             }
             item {
                 SettingsGroup(p, listOf(
-                    SettingsRow(app.t("aboutRow"), app.t("aboutRowSub")) { flow.push(MissionRoute.About) },
+                    SettingsRow(app.t("aboutRow"), app.t("aboutRowSub"), icon = Icons.Rounded.Info) { flow.push(MissionRoute.About) },
                 ))
             }
-            item { ProfileSpacePicker(switching) { switching = false } }
             item {
                 TextButton(onClick = { app.signOut() }, modifier = Modifier.fillMaxWidth()) {
                     Text(app.t("signOut"), style = body(16, FontWeight.SemiBold, Nexis.danger))
@@ -1054,27 +1252,24 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun ProfileSpacePicker(show: Boolean, onDismiss: () -> Unit) {
-    if (show) SpacePickerSheet(onDismiss)
-}
-
-private class SettingsRow(val heading: String, val sub: String?, val onOpen: () -> Unit)
+private class SettingsRow(val heading: String, val sub: String?, val icon: ImageVector? = null, val onOpen: () -> Unit)
 
 @Composable
 private fun SettingsGroup(p: NexisPalette, rows: List<SettingsRow>) {
     Column(Modifier.fillMaxWidth().nexisCard(p)) {
         rows.forEachIndexed { index, row ->
+            // Ligne Nexis : icône pleine dans un carré bleu clair, flèche marine.
             ListItem(
-                headlineContent = { Text(row.heading, style = body(16, color = p.ink)) },
+                leadingContent = row.icon?.let { icon -> { NexisRowIcon(icon) } },
+                headlineContent = { Text(row.heading, style = body(16, FontWeight.SemiBold, p.ink)) },
                 supportingContent = row.sub?.let { sub -> { Text(sub, style = body(13, color = p.muted)) } },
                 trailingContent = {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.muted)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.ink)
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable(role = Role.Button, onClick = row.onOpen),
             )
-            if (index < rows.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp), color = p.line)
+            if (index < rows.lastIndex) HorizontalDivider(color = p.line)
         }
     }
 }

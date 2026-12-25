@@ -60,13 +60,9 @@ struct SpaceSwitch: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Picker(app.t("spaceProvider"), selection: Binding(
+        NexisChoix(app.t("spaceProvider"), selection: Binding(
             get: { app.providerSpace },
-            set: { if $0 { app.openProviderSpace() } else { app.openClientSpace() } })) {
-            Text(app.t("spaceClient")).tag(false)
-            Text(app.t("spaceProvider")).tag(true)
-        }
-        .pickerStyle(.segmented)
+            set: { if $0 { app.openProviderSpace() } else { app.openClientSpace() } }), options: [(false, app.t("spaceClient")), (true, app.t("spaceProvider"))])
     }
 }
 
@@ -103,6 +99,7 @@ struct ProviderHomeView: View {
     @State private var home: ProviderHome?
     @State private var profile: Profile?
     @State private var saving = false
+    @State private var pausing = false
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -110,11 +107,23 @@ struct ProviderHomeView: View {
                 if let home { content(home) } else { FlowLoading(label: app.t("spaceProvider")) }
             }
             .background(Nexis.bg)
-            .greetingHeader(greeting)
+            // Le signe « En service » à la place de l'interrupteur (choix de
+            // Ben du 2026-12-23) : il ouvre la fenêtre de pause.
+            .greetingHeader(greeting) {
+                if let home { ServiceSign(inService: home.inService) { pausing = true } }
+                ProfileSwitchAvatar()
+            }
+            .sheet(isPresented: $pausing) {
+                ServicePauseSheet(inService: home?.inService ?? true, communes: home?.communes ?? []) {
+                    app.requestedTab = .profile
+                    app.settingsOpen = true
+                }
+            }
             .missionDestinations()
         }
         .missionFlow(flow, tab: .home)
         .task(id: app.revision) {
+            await app.resumeServiceIfPauseEnded()
             home = try? await app.repository.providerHome()
             profile = try? await app.repository.profile()
         }
@@ -135,24 +144,6 @@ struct ProviderHomeView: View {
     private func content(_ home: ProviderHome) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SpaceSwitch()
-                HStack(spacing: 12) {
-                    Circle().fill(home.inService ? Nexis.ok : Color(hex: 0xC9D0DB)).frame(width: 9, height: 9)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t(home.inService ? "inService" : "offService"))
-                            .font(.body(15, .bold)).foregroundStyle(Nexis.ink)
-                        Text(home.inService ? app.t("inServiceSub", ["communes": app.communesList(home.communes)])
-                                            : app.t("offServiceSub"))
-                            .font(.body(13, relativeTo: .footnote)).foregroundStyle(Nexis.muted)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle(app.t("inService"), isOn: Binding(get: { home.inService },
-                                                             set: { value in Task { await setInService(value) } }))
-                        .labelsHidden()
-                        .tint(Nexis.ok)
-                        .disabled(saving)
-                }
-                .nxCard(padding: 14)
                 moneyCard(home)
                 HStack(alignment: .firstTextBaseline) {
                     Text(app.t("newRequests")).font(.title(17)).foregroundStyle(Nexis.ink)
@@ -204,17 +195,6 @@ struct ProviderHomeView: View {
                     in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .combine)
     }
-
-    private func setInService(_ value: Bool) async {
-        saving = true
-        defer { saving = false }
-        do {
-            try await app.repository.setInService(value)
-            app.dataChanged()
-        } catch {
-            flow.say(app.t("actionFailed"))
-        }
-    }
 }
 
 private struct EmptyLine: View {
@@ -257,7 +237,7 @@ struct ProviderMissionsView: View {
                 .padding(.bottom, 24)
             }
             .background(Nexis.bg)
-            .navigationTitle(app.t("myMissions"))
+            .greetingHeader(app.t("myMissions"))
             .missionDestinations()
         }
         .missionFlow(flow, tab: .missions)
@@ -476,6 +456,7 @@ struct SendQuoteView: View {
                 }
         }
         .presentationDetents([.large])
+        .nexisSheet()
     }
 
     private func send(_ parsed: Money) async {

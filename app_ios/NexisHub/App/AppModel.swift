@@ -58,6 +58,37 @@ final class AppModel {
     /// Change quand des données changent : les écrans relisent alors le dépôt.
     private(set) var revision = 0
 
+    /// Fenêtre « Changer de profil » ouverte (carte du Profil, avatar de
+    /// l'accueil, double toucher sur l'onglet Profil).
+    var switchingProfile = false
+    /// Ce qui a été touché pour l'ouvrir : la fenêtre sort de là (zoom d'iOS).
+    var profileSwitchSource = ""
+    /// Augmente quand on fait défiler l'Accueil ou Missions : « Demander un
+    /// service » se replie alors en « + ».
+    var contentScrolls = 0
+    /// Les profils de la personne : client, prestataire, entreprises.
+    var profileSpaces: [ProfileSpaceItem] = []
+    /// Profil vers lequel on passe : l'écran de passage le montre.
+    var profilePassing: ProfileSpaceItem?
+    /// « Vous êtes dans votre profil … », en haut de l'écran après le passage.
+    var profileToast: String?
+    /// « Créer un espace entreprise » touché dans la fenêtre des profils.
+    var orgCreateRequested = false
+    /// Fenêtre « Réglages » du Profil ouverte (roue en haut du Profil, ou
+    /// « Changer dans les réglages » depuis le signe « En service »).
+    var settingsOpen = false
+    /// Fin d'une pause du prestataire (« Pause d'une heure », « jusqu'à
+    /// demain matin ») : gardée sur ce téléphone, les demandes reprennent
+    /// à cette heure.
+    private(set) var servicePausedUntil: Date?
+    private let pauseDefaults: UserDefaults
+
+    func setServicePause(until date: Date?) {
+        servicePausedUntil = date
+        if let date { pauseDefaults.set(date, forKey: "servicePausedUntil") }
+        else { pauseDefaults.removeObject(forKey: "servicePausedUntil") }
+    }
+
     /// Feuille « Demander un service » ouverte, et ce qu'elle doit reprendre.
     var pickingService = false
     var resumption: RequestResumption?
@@ -82,6 +113,8 @@ final class AppModel {
         self.texts = texts
         self.undoSeconds = undoSeconds
         keptStore = KeptRequestStore(defaults: defaults)
+        pauseDefaults = defaults
+        servicePausedUntil = defaults.object(forKey: "servicePausedUntil") as? Date
         keptRequest = keptStore.load()
         let device = Locale.preferredLanguages.first.map { String($0.prefix(2)) }
         self.language = language ?? (device.flatMap { Self.languages.contains($0) ? $0 : nil } ?? "fr")
