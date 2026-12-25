@@ -146,7 +146,7 @@ struct ProviderHomeView: View {
             VStack(alignment: .leading, spacing: 14) {
                 moneyCard(home)
                 HStack(alignment: .firstTextBaseline) {
-                    Text(app.t("newRequests")).font(.title(17)).foregroundStyle(Nexis.ink)
+                    Text(app.t("newRequests")).font(.title(18)).foregroundStyle(Nexis.ink)
                     Spacer()
                     Button(app.t("seeAll")) { onTab(.missions) }
                         .font(.body(14, .semibold))
@@ -161,7 +161,7 @@ struct ProviderHomeView: View {
                     ForEach(home.requests) { request in RequestCard(request: request) }
                 }
                 if !home.jobs.isEmpty {
-                    Text(app.t("jobsInProgress")).font(.title(17)).foregroundStyle(Nexis.ink).padding(.top, 6)
+                    Text(app.t("jobsInProgress")).font(.title(18)).foregroundStyle(Nexis.ink).padding(.top, 6)
                     ForEach(home.jobs) { job in JobCard(job: job) }
                 }
             }
@@ -225,10 +225,10 @@ struct ProviderMissionsView: View {
                             Illustration.rienIci.image(height: 170)
                                 .frame(maxWidth: .infinity).padding(.top, 8)
                         }
-                        Text(app.t("jobsInProgress")).font(.title(17)).foregroundStyle(Nexis.ink)
+                        Text(app.t("jobsInProgress")).font(.title(18)).foregroundStyle(Nexis.ink)
                         if home.jobs.isEmpty { EmptyLine(text: app.t("noMissions")) }
                         ForEach(home.jobs) { job in JobCard(job: job) }
-                        Text(app.t("newRequests")).font(.title(17)).foregroundStyle(Nexis.ink).padding(.top, 6)
+                        Text(app.t("newRequests")).font(.title(18)).foregroundStyle(Nexis.ink).padding(.top, 6)
                         if home.requests.isEmpty { EmptyLine(text: app.t("noRequests")) }
                         ForEach(home.requests) { request in RequestCard(request: request) }
                     }
@@ -269,11 +269,10 @@ struct RequestCard: View {
                 if request.quoted {
                     Pill(tone: .ok, systemImage: "checkmark", text: app.t("quoteSentPill"))
                 } else if fresh {
-                    Text(app.t("newPill"))
-                        .font(.body(11, .bold, relativeTo: .caption2))
-                        .foregroundStyle(Nexis.ok)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color(light: 0xE3F5EA, dark: 0x16351F), in: Capsule())
+                    // Nouveau : un petit point rouge, sans le mot (choix de Ben du 2026-12-25).
+                    Circle().fill(Nexis.danger)
+                        .frame(width: 12, height: 12)
+                        .accessibilityLabel(app.t("newPill"))
                 } else {
                     Pill(tone: .wait, systemImage: "clock", text: app.requestAge(request.receivedAt))
                 }
@@ -308,7 +307,7 @@ struct JobCard: View {
                         .font(.body(13, relativeTo: .footnote)).foregroundStyle(Nexis.muted).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                PaymentPill(state: .secured, text: app.money(job.amount))
+                AmountPill(text: app.money(job.amount), secured: true)
             }
             .nxCard(padding: 14)
             .contentShape(Rectangle())

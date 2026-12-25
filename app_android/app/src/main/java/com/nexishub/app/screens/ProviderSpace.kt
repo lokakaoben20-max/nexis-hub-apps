@@ -81,6 +81,7 @@ import com.nexishub.app.data.ProviderHome
 import com.nexishub.app.data.ProviderJob
 import com.nexishub.app.data.ProviderRequest
 import com.nexishub.app.data.ProviderStep
+import com.nexishub.app.ui.AmountPill
 import com.nexishub.app.ui.NexisSwitch
 import com.nexishub.app.ui.NexisChoix
 import com.nexishub.app.ui.Illustration
@@ -236,7 +237,7 @@ fun ProviderHomeTab(onTab: (Int) -> Unit) {
             item { ProviderMoneyCard(shown) }
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(app.t("newRequests"), style = title(17, color = p.ink), modifier = Modifier.weight(1f))
+                    Text(app.t("newRequests"), style = title(18, color = p.ink), modifier = Modifier.weight(1f))
                     TextButton(onClick = { onTab(1) }) { Text(app.t("seeAll"), style = body(14, FontWeight.SemiBold, p.accent)) }
                 }
             }
@@ -246,7 +247,7 @@ fun ProviderHomeTab(onTab: (Int) -> Unit) {
                 else -> items(shown.requests, key = { "r${it.missionId}" }) { RequestCard(it) }
             }
             if (shown.jobs.isNotEmpty()) {
-                item { Text(app.t("jobsInProgress"), style = title(17, color = p.ink), modifier = Modifier.padding(top = 6.dp)) }
+                item { Text(app.t("jobsInProgress"), style = title(18, color = p.ink), modifier = Modifier.padding(top = 6.dp)) }
                 items(shown.jobs, key = { "j${it.missionId}" }) { JobCard(it) }
             }
         }
@@ -321,10 +322,10 @@ fun ProviderMissionsTab() {
                     }
                 }
             }
-            item { Text(app.t("jobsInProgress"), style = title(17, color = p.ink)) }
+            item { Text(app.t("jobsInProgress"), style = title(18, color = p.ink)) }
             if (shown.jobs.isEmpty()) item { EmptyLine(app.t("noMissions")) }
             items(shown.jobs, key = { "j${it.missionId}" }) { JobCard(it) }
-            item { Text(app.t("newRequests"), style = title(17, color = p.ink), modifier = Modifier.padding(top = 6.dp)) }
+            item { Text(app.t("newRequests"), style = title(18, color = p.ink), modifier = Modifier.padding(top = 6.dp)) }
             if (shown.requests.isEmpty()) item { EmptyLine(app.t("noRequests")) }
             items(shown.requests, key = { "r${it.missionId}" }) { RequestCard(it) }
         }
@@ -358,11 +359,11 @@ private fun RequestCard(request: ProviderRequest) {
             }
             when {
                 request.quoted -> Pill(PillTone.OK, app.t("quoteSentPill"), Icons.Rounded.Check)
-                fresh -> Text(
-                    app.t("newPill"),
-                    style = body(11, FontWeight.Bold, Nexis.ok),
-                    modifier = Modifier.background(pick(0xFFE3F5EA, 0xFF16351F), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                // Nouveau : un petit point rouge, sans le mot (choix de Ben du 2026-12-25).
+                fresh -> {
+                    val label = app.t("newPill")
+                    Box(Modifier.size(12.dp).background(Nexis.danger, CircleShape).semantics { contentDescription = label })
+                }
                 else -> Pill(PillTone.WAIT, app.requestAge(request.receivedAt), Icons.Rounded.Schedule)
             }
         }
@@ -388,7 +389,7 @@ private fun JobCard(job: ProviderJob) {
             )
             Text(app.jobStatus(job), style = body(13, color = p.muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        PaymentPill(PaymentState.SECURED, app.money(job.amount))
+        AmountPill(app.money(job.amount), secured = true)
     }
 }
 
@@ -631,7 +632,7 @@ fun ProviderJobScreen(missionId: Int) {
                     checked = shown.sharing,
                     enabled = !busy,
                     onCheckedChange = { value -> perform { repo.setSharing(missionId, value) } },
-                    tint = Nexis.ok,
+                    tint = Nexis.brand,
                     modifier = Modifier.semantics { contentDescription = app.t("shareLocation") },
                 )
             }

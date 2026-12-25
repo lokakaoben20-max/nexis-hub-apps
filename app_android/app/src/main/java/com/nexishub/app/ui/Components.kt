@@ -191,11 +191,14 @@ const val LOADER_STEP_MS = 700L
 /** « Nouveau » : petite pastille rouge de la maquette. */
 @Composable
 fun NewBadge() {
+    // Un service nouveau : un petit point rouge, sans le mot « Nouveau » (choix
+    // de Ben du 2026-12-25). TalkBack dit toujours « Nouveau ».
     val app = LocalApp.current
-    Text(
-        app.t("newBadge"),
-        style = body(10, FontWeight.Bold, Color.White),
-        modifier = Modifier.background(Nexis.newBadge, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+    val p = LocalPalette.current
+    val label = app.t("newBadge")
+    Box(
+        Modifier.size(12.dp).background(Nexis.danger, CircleShape).border(2.dp, p.surface, CircleShape)
+            .semantics { contentDescription = label },
     )
 }
 
@@ -367,17 +370,27 @@ fun MissionRow(mission: Mission, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(mission.serviceName(app.language), style = body(16, FontWeight.SemiBold, p.ink), modifier = Modifier.weight(1f))
                 mission.amount?.let {
-                    Text(if (app.amountsHidden) "•••" else app.money(it), style = title(14, color = p.ink))
+                    // Le prix en pastille bleue pleine (choix de Ben, modèles du 2026-12-25).
+                    Text(
+                        if (app.amountsHidden) "•••" else app.money(it), style = title(13, color = Color.White), maxLines = 1,
+                        modifier = Modifier.background(if (LocalOrgSpace.current) Color(0xFF0E3A78) else Nexis.brand, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
                 }
             }
             Text("${mission.commune} · ${mission.reference}", style = body(13, color = p.muted))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val tint = mission.status.tint(p)
-                Box(Modifier.size(7.dp).background(tint, CircleShape))
-                Spacer(Modifier.width(6.dp))
-                Text(app.statusLabel(mission), style = body(13, FontWeight.Medium, tint))
+                // L'état dans une pastille douce de sa couleur.
+                Row(
+                    Modifier.background(tint.copy(alpha = 0.12f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).background(tint, CircleShape))
+                    Spacer(Modifier.width(5.dp))
+                    Text(app.statusLabel(mission), style = body(12, FontWeight.SemiBold, tint), maxLines = 1)
+                }
                 app.paymentLabel(mission.payment)?.let {
-                    Text(" · $it", style = body(13, color = p.muted), maxLines = 1)
+                    Text(it, style = body(12, color = p.muted), maxLines = 1, modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }
