@@ -20,6 +20,7 @@ struct ShellView: View {
     private var showsRequestButton: Bool {
         (tab == .home || tab == .missions) && !app.providerSpace && app.orgSpaceId == nil
             && !app.openFlowTabs.contains(tab)
+            && !(tab == .home && (app.firstRequestCardShown || app.notificationsOpen))
     }
 
     var body: some View {
@@ -85,14 +86,34 @@ struct ShellView: View {
         // « Demander un service » en bas à droite (choix de Ben du 2026-12-25,
         // maquette « Bouton en bas à droite NexisHub ») : côté client, sur
         // l'Accueil et Missions seulement, en verre bleu d'iOS.
-        .overlay(alignment: .bottomTrailing) {
-            if showsRequestButton {
-                RequestServiceButton(tab: tab)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 88)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+        // L'éventail du « × » (choix de Ben du 2026-12-25, maquette « Le plus qui
+        // devient croix NexisHub », variante B) : le fond s'assombrit, quatre
+        // services s'ouvrent en arc et la recherche s'allonge à gauche.
+        .overlay {
+            if showsRequestButton && app.serviceFanOpen {
+                Rectangle().fill(Color.black.opacity(0.32))
+                    .background(.ultraThinMaterial.opacity(0.5))
+                    .ignoresSafeArea()
+                    .onTapGesture { app.serviceFanOpen = false }
+                    .accessibilityLabel(app.t("close"))
+                    .accessibilityAddTraits(.isButton)
+                    .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if showsRequestButton {
+                ZStack(alignment: .bottomTrailing) {
+                    ServiceFan()
+                    RequestServiceButton(tab: tab)
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 88)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: app.serviceFanOpen)
+        .onChange(of: tab) { app.serviceFanOpen = false }
+        .onChange(of: showsRequestButton) { if !showsRequestButton { app.serviceFanOpen = false } }
         .animation(.snappy, value: showsRequestButton)
         .animation(.snappy, value: app.openFlowTabs.contains(tab))
         // L'espace entreprise a sa teinte, sa carte marine et son profil :
@@ -118,6 +139,8 @@ struct ShellView: View {
             // Écrans de l'espace entreprise : l'accueil de l'espace les ouvre.
             case let capture? where OrgDemo.spaceCaptures.contains(capture): break
             case "services", "services-search", "services-nomatch": app.pickService()
+            case "fan", "fan-search", "fan-nomatch":
+                Task { try? await Task.sleep(for: .seconds(1.5)); app.serviceFanOpen = true }
             #if DEBUG
             case "outgoing":
                 tab = .missions
@@ -234,55 +257,82 @@ private struct RequestServiceButton: View {
     let tab: AppTab
     @State private var open = false
     @State private var plusTaps = 0
+    @State private var titleWidth: CGFloat = 0
+    @State private var lastScroll = Date.distantPast
 
     var body: some View {
-        let expanded = open || app.keptRequest != nil
+        let expanded = (open || app.keptRequest != nil) && !app.serviceFanOpen
         Button {
             plusTaps += 1
             if let kept = app.keptRequest, app.has(.requests) {
                 app.pickService(resuming: .kept(kept))
+            } else if app.has(.requests) {
+                // Le « + » tourne et devient « × » ; le même doigt referme.
+                open = false
+                app.serviceFanOpen.toggle()
             } else {
                 app.pickService()
             }
         } label: {
-            HStack(spacing: 10) {
-                // Le plus « Bulle de verre » tourne d'un demi-tour au toucher.
-                if symbol == "plus" {
-                    BulleAnimee(joue: plusTaps) { t in
-                        BulleIcone(bulle: .plus, t: t, size: 20, style: Color.white)
+            // Le « + » reste à la même place, collé au bord droit : seule la
+            // largeur s'ouvre vers la gauche, et le texte arrive en fondu dans
+            // l'espace qui s'ouvre. Rien n'est ajouté ni retiré de la mise en
+            // page, pour que le verre se déforme au lieu d'être recréé
+            // (retour de Ben du 25/12 sur iPhone : le bouton « sautait »).
+            HStack(spacing: 0) {
+                Text(title)
+                    .font(.body(15, .bold, relativeTo: .headline))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = $0 }
+                    .frame(width: expanded ? titleWidth : 0, alignment: .trailing)
+                    .clipped()
+                    // Le fondu a sa propre courbe ; la largeur suit celle du bouton.
+                    .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.28 : 0.12).delay(expanded ? 0.08 : 0)) {
+                        $0.opacity(expanded ? 1 : 0)
                     }
-                } else {
-                    Image(systemName: symbol).font(.system(size: 18, weight: .bold))
+                    .padding(.leading, expanded ? 20 : 0)
+                    .accessibilityHidden(true)
+                Group {
+                    // Le plus « Bulle de verre » tourne d'un demi-tour au toucher.
+                    if symbol == "plus" {
+                        BulleAnimee(joue: plusTaps) { t in
+                            BulleIcone(bulle: .plus, t: t, size: 20, style: Color.white)
+                        }
+                    } else {
+                        Image(systemName: symbol).font(.system(size: 18, weight: .bold))
+                    }
                 }
-                if expanded {
-                    Text(title)
-                        .font(.body(15, .bold, relativeTo: .headline))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                }
+                .rotationEffect(.degrees(app.serviceFanOpen ? 135 : 0))
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: app.serviceFanOpen)
+                .frame(width: 58, height: 58)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, expanded ? 20 : 0)
-            .frame(minWidth: 58, minHeight: 58)
             .modifier(RequestGlass())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: expanded)
+        .accessibilityLabel(app.serviceFanOpen ? app.t("close") : title)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.38), value: expanded)
         // À chaque arrivée sur l'Accueil ou Missions : 3 secondes allongé, puis
-        // encore trois fois, toutes les 90 secondes.
+        // encore trois fois, toutes les 90 secondes. Pas d'allongement juste
+        // après un défilement, pour qu'il ne clignote pas.
         .task(id: tab) {
             for round in 0..<4 {
                 try? await Task.sleep(for: .seconds(round == 0 ? 0.6 : 90))
                 if Task.isCancelled { return }
+                if Date().timeIntervalSince(lastScroll) < 2 || app.serviceFanOpen { continue }
                 open = true
                 try? await Task.sleep(for: .seconds(3))
+                if Task.isCancelled { return }
                 open = false
             }
         }
-        .onChange(of: app.contentScrolls) { open = false }
+        .onChange(of: app.contentScrolls) {
+            lastScroll = Date()
+            if open { open = false }
+            if app.serviceFanOpen { app.serviceFanOpen = false }
+        }
     }
 
     private var title: String {
@@ -317,6 +367,179 @@ enum CaptureRequest {
 }
 #endif
 
+/// L'éventail du « × » (choix de Ben du 2026-12-25, variante B de la maquette
+/// « Le plus qui devient croix NexisHub ») : quatre services en arc autour du
+/// bouton, ceux que la personne a demandés le plus récemment, avec un service
+/// nouveau marqué d'un petit point rouge ; sans historique, les premiers du
+/// catalogue. La recherche s'allonge à gauche du « × » et remplace l'éventail
+/// par ce qui correspond, ou par « Décrire mon besoin » quand rien ne correspond.
+private struct ServiceFan: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var catalog: [CatalogService] = []
+    @State private var query = ""
+    @FocusState private var searching: Bool
+
+    private static let radius: CGFloat = 240
+    private static let bubble: CGFloat = 56
+
+    var body: some View {
+        let open = app.serviceFanOpen
+        ZStack(alignment: .bottomTrailing) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                let angle = Angle.degrees(90 + Double(index) * 22)
+                bubbleView(entry, edge: index == 0)
+                    .offset(x: open ? cos(angle.radians) * Self.radius : 0,
+                            y: open ? -sin(angle.radians) * Self.radius : 0)
+                    .scaleEffect(open ? 1 : 0.3)
+                    .opacity(open ? 1 : 0)
+                    .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.8)
+                        .delay(open ? Double(index) * 0.035 : 0), value: open)
+                    .animation(reduceMotion ? nil : .snappy, value: query)
+                    .padding(.trailing, 1).padding(.bottom, 1)
+                    .allowsHitTesting(open)
+            }
+            searchField
+                .padding(.trailing, 58 + 10)
+                .scaleEffect(x: open ? 1 : 0.1, y: 1, anchor: .trailing)
+                .opacity(open ? 1 : 0)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: open)
+                .allowsHitTesting(open)
+        }
+        .frame(width: 58, height: 58, alignment: .bottomTrailing)
+        .task {
+            catalog = (try? await app.repository.serviceCatalog()) ?? []
+            if app.capture == "fan-search" { query = "fuite" }
+            if app.capture == "fan-nomatch" { query = "zzzz" }
+        }
+        .onChange(of: open) {
+            if !open { query = ""; searching = false }
+            else if app.capture == "fan-search" { query = "fuite" }
+            else if app.capture == "fan-nomatch" { query = "zzzz" }
+        }
+    }
+
+    private struct Entry: Identifiable {
+        let id: String
+        let item: CatalogService?
+    }
+
+    /// Ce que l'éventail montre : les résultats de la recherche, sinon les
+    /// services récents et un nouveau.
+    private var entries: [Entry] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        if !needle.isEmpty {
+            let found = catalog.filter {
+                $0.name(app.language).localizedStandardContains(needle)
+                    || $0.baseName.localizedStandardContains(needle)
+                    || $0.specialties.contains { $0.name(app.language).localizedStandardContains(needle) }
+            }
+            if found.isEmpty { return [Entry(id: "describe", item: nil)] }
+            return found.prefix(4).map { Entry(id: $0.id, item: $0) }
+        }
+        return Self.pick(catalog).map { Entry(id: $0.id, item: $0) }
+    }
+
+    /// Les plus récents d'abord ; un service nouveau prend la dernière place
+    /// s'il n'y est pas ; le catalogue complète.
+    static func pick(_ catalog: [CatalogService]) -> [CatalogService] { ServiceFanOrder.pick(catalog) }
+
+    @ViewBuilder
+    private func bubbleView(_ entry: Entry, edge: Bool) -> some View {
+        let name = entry.item?.name(app.language) ?? app.t("describeNeed")
+        Button {
+            app.serviceFanOpen = false
+            if let item = entry.item {
+                app.pickService(resuming: .service(item.id))
+            } else {
+                app.pickService(resuming: .describe)
+            }
+        } label: {
+            Group {
+                if let item = entry.item {
+                    ServiceTile(item, size: 40)
+                } else {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Nexis.accent)
+                }
+            }
+            .frame(width: Self.bubble, height: Self.bubble)
+            .background(Nexis.surface, in: Circle())
+            .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+            .overlay(alignment: .topTrailing) {
+                if entry.item?.isNew == true {
+                    Circle().fill(Nexis.danger)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                        .offset(x: -2, y: 2)
+                        .accessibilityHidden(true)
+                }
+            }
+            // Le nom sous la bulle, sans changer sa place dans l'arc ; celui de
+            // la bulle du haut s'aligne à droite pour rester dans l'écran.
+            .overlay(alignment: edge ? .bottomTrailing : .bottom) {
+                Text(name)
+                    .font(.body(12, .bold, relativeTo: .caption1))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                    .offset(y: 24)
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.item?.isNew == true ? app.t("fanNewService", ["service": name]) : name)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Nexis.muted)
+            TextField(app.t("searchService"), text: $query)
+                .font(.body(15, .medium))
+                .foregroundStyle(Nexis.ink)
+                .focused($searching)
+                .submitLabel(.search)
+                .onSubmit {
+                    if let first = entries.first {
+                        app.serviceFanOpen = false
+                        if let item = first.item { app.pickService(resuming: .service(item.id)) }
+                        else { app.pickService(resuming: .describe) }
+                    }
+                }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Nexis.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(app.t("close"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .containerRelativeFrame(.horizontal) { width, _ in max(160, width - 32 - 58 - 10) }
+        .modifier(FanBubbleGlass(capsule: true))
+    }
+}
+
+/// Le verre d'iOS 26 et 27 sur les bulles de l'éventail ; avant, une carte pleine.
+private struct FanBubbleGlass: ViewModifier {
+    var capsule = false
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(Glass.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background(Nexis.surface, in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        }
+    }
+}
+
 /// Le verre bleu d'iOS 26 et 27 sur le bouton ; avant, le bleu Nexis plein.
 private struct RequestGlass: ViewModifier {
     func body(content: Content) -> some View {
@@ -330,3 +553,20 @@ private struct RequestGlass: ViewModifier {
     }
 }
 
+
+/// L'ordre des services de l'éventail et des pastilles de l'accueil.
+enum ServiceFanOrder {
+    static func pick(_ catalog: [CatalogService]) -> [CatalogService] {
+        let recent = catalog.filter { $0.lastRequested != nil }
+            .sorted { ($0.lastRequested ?? .distantPast) > ($1.lastRequested ?? .distantPast) }
+        let fresh = catalog.first { item in item.isNew && !recent.prefix(4).contains { $0.id == item.id } }
+        let room = fresh == nil ? 4 : 3
+        var list = Array(recent.prefix(room))
+        for item in catalog where list.count < room
+            && !list.contains(where: { $0.id == item.id }) && item.id != fresh?.id {
+            list.append(item)
+        }
+        if let fresh { list.append(fresh) }
+        return list
+    }
+}

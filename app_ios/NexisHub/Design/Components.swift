@@ -312,18 +312,16 @@ struct PictoLoader: View {
 }
 
 /// « Nouveau » : petite pastille rouge de la maquette.
+/// Un service nouveau : un petit point rouge, sans le mot « Nouveau » (choix
+/// de Ben du 2026-12-25). VoiceOver dit toujours « Nouveau ».
 struct NewBadge: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Text(app.t("newBadge"))
-            .font(.body(10, .bold, relativeTo: .caption2))
-            .lineLimit(1)
-            .fixedSize()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Nexis.newBadge, in: Capsule())
+        Circle().fill(Nexis.danger)
+            .frame(width: 12, height: 12)
+            .overlay(Circle().stroke(Nexis.surface, lineWidth: 2))
+            .accessibilityLabel(app.t("newBadge"))
     }
 }
 
@@ -379,6 +377,7 @@ extension AppModel {
 
 struct MissionRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.nexisOrgSpace) private var org
     let mission: Mission
 
     var body: some View {
@@ -391,23 +390,34 @@ struct MissionRow: View {
                         .foregroundStyle(Nexis.ink)
                     Spacer(minLength: 8)
                     if let amount = mission.amount {
+                        // Le prix en pastille bleue pleine (choix de Ben, modèles du 2026-12-25).
                         Text(app.amountsHidden ? "•••" : app.money(amount))
-                            .font(.title(14, .semibold, relativeTo: .subheadline))
-                            .foregroundStyle(Nexis.ink)
+                            .font(.title(13, .semibold, relativeTo: .subheadline))
+                            .foregroundStyle(.white)
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(org ? Color(hex: 0x0E3A78) : Nexis.brand, in: Capsule())
                     }
                 }
                 Text("\(mission.commune) · \(mission.reference)")
                     .font(.body(13, relativeTo: .footnote))
                     .foregroundStyle(Nexis.muted)
                 HStack(spacing: 6) {
-                    Circle().fill(mission.status.tint).frame(width: 7, height: 7)
-                    Text(app.statusLabel(mission))
-                        .font(.body(13, .medium, relativeTo: .footnote))
-                        .foregroundStyle(mission.status.tint)
+                    // L'état dans une pastille douce de sa couleur.
+                    HStack(spacing: 5) {
+                        Circle().fill(mission.status.tint).frame(width: 7, height: 7)
+                        Text(app.statusLabel(mission))
+                            .font(.body(12.5, .semibold, relativeTo: .footnote))
+                            .foregroundStyle(mission.status.tint)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(mission.status.tint.opacity(0.12), in: Capsule())
+                    .layoutPriority(1)
                     if let payment = app.paymentLabel(mission.payment) {
-                        Text("· \(payment)")
-                            .font(.body(13, relativeTo: .footnote))
+                        Text(payment)
+                            .font(.body(12.5, relativeTo: .footnote))
                             .foregroundStyle(Nexis.muted)
                             .lineLimit(1)
                     }
