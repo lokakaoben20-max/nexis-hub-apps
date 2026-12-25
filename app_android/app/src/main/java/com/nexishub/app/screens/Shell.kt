@@ -405,9 +405,9 @@ fun Shell(start: Capture?) {
     // NexisRoot, pour sortir de l'endroit touché.
     // Les profils de la personne, pour l'avatar, le point rouge et le double toucher.
     LaunchedEffect(app.revision) { app.loadProfileSpaces() }
-    LaunchedEffect(app.orgCreateRequested) {
-        if (!app.orgCreateRequested) return@LaunchedEffect
-        // « Créer un espace entreprise » se fait depuis le Profil du compte.
+    LaunchedEffect(app.orgCreateRequested, app.providerCreateRequested) {
+        if (!app.orgCreateRequested && !app.providerCreateRequested) return@LaunchedEffect
+        // « Créer un espace entreprise » et « Devenir prestataire » se font depuis le Profil du compte.
         if (app.orgSpaceId != null || app.providerSpace) {
             app.openClientSpace()
             kotlinx.coroutines.delay(80)
@@ -1157,6 +1157,11 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
         app.orgCreateRequested = false
         flow.push(MissionRoute.OrgCreate)
     }
+    LaunchedEffect(app.providerCreateRequested) {
+        if (!app.providerCreateRequested) return@LaunchedEffect
+        app.providerCreateRequested = false
+        flow.push(MissionRoute.BecomeProvider)
+    }
     val scope = rememberCoroutineScope()
     ProfileSettingsSheet(isProvider = profile?.isProvider == true, devicesCount = devicesCount) { route ->
         scope.launch {
@@ -1200,15 +1205,6 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
             }
             if (profile?.providerStatus == ProviderStatus.PENDING) {
                 item { InfoNote(app.t("providerPendingHint"), icon = Icons.Rounded.HourglassTop) }
-            }
-            item {
-                // Langue, notifications, appareils et sécurité sont dans les
-                // réglages (la roue en haut).
-                if (app.has(AppFeature.HELP)) {
-                    SettingsGroup(p, listOf(
-                        SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub"), icon = Icons.AutoMirrored.Rounded.Help) { flow.push(MissionRoute.Help) },
-                    ))
-                }
             }
             if (team) {
                 // Admins NexisHub seulement : la console d'équipe et ses confirmations.
@@ -1254,6 +1250,16 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                 SettingsGroup(p, listOf(
                     SettingsRow(app.t("aboutRow"), app.t("aboutRowSub"), icon = Icons.Rounded.Info) { flow.push(MissionRoute.About) },
                 ))
+            }
+            if (app.has(AppFeature.HELP)) {
+                // Langue, notifications, appareils et sécurité sont dans les
+                // réglages (la roue en haut). Aide et litiges tout en bas :
+                // le casque du haut y mène déjà.
+                item {
+                    SettingsGroup(p, listOf(
+                        SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub"), icon = Icons.AutoMirrored.Rounded.Help) { flow.push(MissionRoute.Help) },
+                    ))
+                }
             }
             item {
                 TextButton(onClick = { app.signOut() }, modifier = Modifier.fillMaxWidth()) {
