@@ -26,8 +26,9 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if app.has(.money) {
-                        WalletCard(wallet: wallet)
-                        quickActions
+                        // Retirer est sur la carte du solde, comme Winix : plus
+                        // de rangée d'actions rapides en double.
+                        WalletCard(wallet: wallet) { comingSoon = SheetTitle(app.t("actionWithdraw")) }
                     }
                     // Les services en pastilles de couleur, les plus récents
                     // d'abord : un toucher ouvre la demande (modèles de Ben du 2026-12-25).
@@ -114,10 +115,9 @@ struct HomeView: View {
     /// Les deux dernières prestations, pendant la première lecture.
     private var lastServicesPlaceholder: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(app.t("lastServices"))
-                .font(.title(18)).foregroundStyle(Nexis.ink)
+            NexisSectionHeader(title: app.t("lastServices"))
             VStack(spacing: 0) { MissionRowsPlaceholder(count: shown, padded: true) }
-                .background(Nexis.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Nexis.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -185,8 +185,7 @@ struct HomeView: View {
         let done = missions.filter { $0.status == .completed }
         let list = showDone ? done : ongoing
         return VStack(alignment: .leading, spacing: 12) {
-            Text(app.t("lastServices"))
-                .font(.title(18)).foregroundStyle(Nexis.ink)
+            NexisSectionHeader(title: app.t("lastServices")) { onTab(.missions) }
             NexisChoix(app.t("lastServices"), selection: $showDone, options: [(false, app.t("tabOngoing")), (true, app.t("tabDone"))])
             let outgoing = showDone ? nil : app.outgoing
             if list.isEmpty, outgoing == nil {
@@ -198,29 +197,23 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
             } else {
-                VStack(spacing: 0) {
+                // Une carte par mission, comme Winix (choix de Ben du 2026-12-25).
+                VStack(spacing: 8) {
                     if let outgoing {
                         OutgoingRow(outgoing: outgoing)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
+                            .nxCard(padding: 10)
                             .transition(.move(edge: .top).combined(with: .opacity))
-                        if !list.isEmpty { Divider().padding(.leading, 74) }
                     }
                     ForEach(list.prefix(shown)) { mission in
                         Button { flow.open(mission, app: app) } label: {
                             MissionRow(mission: mission)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                                .nxCard(padding: 6)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .missionMenu(mission, flow: flow)
-                        if mission.id != list.prefix(shown).last?.id {
-                            Divider().padding(.leading, 74)
-                        }
                     }
                 }
-                .background(Nexis.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .animation(.snappy, value: app.outgoing)
                 .animation(.snappy, value: list.map(\.id))
                 if list.count > shown {
@@ -252,11 +245,10 @@ struct QuickAction: View {
                 // rebondit, un reflet passe, l'icône fait son geste.
                 BulleAnimee(joue: taps) { t in
                     if org {
-                        // Espace entreprise : carré marine en relief, icône blanche.
+                        // Espace entreprise : carré marine plat, icône blanche (style Winix).
                         icon(t)
                             .frame(width: 54, height: 54)
                             .background(Nexis.orgGradient, in: shape)
-                            .background(shape.fill(Color.black).offset(y: 3))
                             .modifier(BulleGelee(t: t))
                     } else {
                         icon(t)
@@ -303,17 +295,21 @@ struct WalletCard: View {
     let wallet: Wallet
     /// Légende au-dessus du montant (« Disponible » par défaut).
     var title: String? = nil
-    /// Dans l'espace entreprise, la carte est marine au lieu de bleue.
+    /// Dans l'espace entreprise, les accents passent au marine.
     var org = false
+    /// La tuile « Retirer » sous le montant, quand l'écran en donne une.
+    var onWithdraw: (() -> Void)? = nil
     @State private var explaining = false
 
     var body: some View {
         @Bindable var model = app
-        VStack(alignment: .leading, spacing: 14) {
+        // Le solde sur une carte au bleu Nexis, marine dans l'espace entreprise
+        // (maquette « Nexis en bleu », choix de Ben du 2026-12-25).
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title ?? app.t("available"))
                     .font(.body(14, .medium, relativeTo: .subheadline))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Color.white.opacity(0.85))
                 Spacer()
                 CurrencySwitch(selection: $model.walletCurrency, label: app.t("currency"))
                 Button {
@@ -327,35 +323,55 @@ struct WalletCard: View {
                 .accessibilityLabel(app.amountsHidden ? app.t("showAmounts") : app.t("hideAmounts"))
             }
             Text(shown(wallet.available[app.walletCurrency]))
-                .font(.title(32, .semibold, relativeTo: .largeTitle))
+                .font(.title(30, .semibold, relativeTo: .largeTitle))
                 .foregroundStyle(.white)
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            if let secured = wallet.secured[app.walletCurrency], !secured.isZero {
-                Button { explaining = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "lock.shield.fill")
-                        Text(app.t("heldForMissions", ["amount": shown(secured)]))
-                            .multilineTextAlignment(.leading)
-                        Image(systemName: "info.circle")
+            let secured = wallet.secured[app.walletCurrency]
+            let hasSecured = secured.map { !$0.isZero } ?? false
+            if hasSecured || onWithdraw != nil {
+                HStack(spacing: 10) {
+                    if let secured, hasSecured {
+                        Button { explaining = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                Text(app.t("heldShort", ["amount": shown(secured)]))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .font(.body(13, .bold, relativeTo: .footnote))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color.white.opacity(0.16),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(app.t("heldWhy"))
                     }
-                    .font(.body(13, .medium, relativeTo: .footnote))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .nxOnBrandPill(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let onWithdraw {
+                        Button(action: onWithdraw) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.to.line")
+                                Text(app.t("actionWithdraw")).lineLimit(1)
+                            }
+                            .font(.body(13, .bold, relativeTo: .footnote))
+                            .foregroundStyle(org ? Color(hex: 0x021937) : Nexis.brand)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color.white,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint(app.t("heldWhy"))
             }
         }
-        .padding(20)
-        .background(org ? Nexis.orgGradient : Nexis.brandGradient,
-                    in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: (org ? Nexis.navy : Nexis.brand).opacity(0.35), radius: 18, y: 10)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(org ? AnyShapeStyle(Nexis.orgGradient) : AnyShapeStyle(Nexis.brandGradient),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .sheet(isPresented: $explaining) {
             VStack(alignment: .leading, spacing: 12) {
                 Label(app.t("heldWhy"), systemImage: "lock.shield.fill")
@@ -511,12 +527,13 @@ private struct CurrencySwitch: View {
                 Button { selection = currency } label: {
                     Text(currency == .cdf ? "FC" : "USD")
                         .font(.body(13, .semibold, relativeTo: .footnote))
-                        .foregroundStyle(isOn ? Nexis.brand : Color.white)
+                        .foregroundStyle(isOn ? Nexis.brand : Color.white.opacity(0.8))
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
                         .background {
                             if isOn {
-                                Capsule().fill(Color.white).matchedGeometryEffect(id: "pill", in: pill)
+                                Capsule().fill(Color.white)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
                             }
                         }
                         .contentShape(Capsule())
@@ -526,7 +543,7 @@ private struct CurrencySwitch: View {
             }
         }
         .padding(3)
-        .nxOnBrandPill()
+        .background(Color.white.opacity(0.18), in: Capsule())
         .fixedSize()
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: selection)
         .accessibilityElement(children: .contain)
@@ -596,6 +613,7 @@ struct HeaderIconButton: View {
     let systemImage: String
     let label: String
     var dot = false
+    var tint: Color = Nexis.ink
     let action: () -> Void
     /// Change à chaque toucher : l'icône rejoue son geste.
     @State private var taps = 0
@@ -629,11 +647,11 @@ struct HeaderIconButton: View {
     private func icon(_ t: Double) -> some View {
         if let bulle = Bulle(symbol: systemImage) {
             // Pleine et marine, comme les icônes de la barre d'onglets.
-            BulleIcone(bulle: bulle, t: t, size: 24, style: Nexis.ink)
+            BulleIcone(bulle: bulle, t: t, size: 24, style: tint)
         } else {
             Image(systemName: systemImage)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Nexis.ink)
+                .foregroundStyle(tint)
         }
     }
 }
@@ -655,7 +673,8 @@ struct ServicePills: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(ordered) { item in
-                            let tint = Color(hex: item.color)
+                            // Toutes les pastilles en bleu Nexis, comme Plomberie (choix de Ben du 2026-12-25).
+                            let tint = Nexis.brand
                             Button { app.pickService(resuming: .service(item.id)) } label: {
                                 HStack(spacing: 8) {
                                     ServiceTile(item, size: 28)

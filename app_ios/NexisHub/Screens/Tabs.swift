@@ -38,13 +38,22 @@ struct MissionsView: View {
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
                     }
+                    // Une carte par mission, comme Winix (choix de Ben du 2026-12-25).
                     ForEach(list) { mission in
                         Button { flow.open(mission, app: app) } label: {
                             MissionRow(mission: mission)
+                                .padding(6)
+                                .background(highlighted == mission.id ? Nexis.accent.opacity(0.10) : Nexis.surface,
+                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Nexis.line, lineWidth: 1))
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .missionMenu(mission, flow: flow)
-                        .listRowBackground(highlighted == mission.id ? Nexis.accent.opacity(0.10) : nil)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
                     }
                 }
             }
@@ -94,12 +103,13 @@ struct WalletView: View {
     @Environment(AppModel.self) private var app
     @State private var wallet: Wallet = .empty
     @State private var movements: [Movement] = []
+    @State private var comingSoon: SheetTitle?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    WalletCard(wallet: wallet)
+                    WalletCard(wallet: wallet) { comingSoon = SheetTitle(app.t("actionWithdraw")) }
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                 }
@@ -118,6 +128,7 @@ struct WalletView: View {
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)
             .greetingHeader(app.t("navWallet"))
+            .sheet(item: $comingSoon) { item in ComingSoonView(title: item.id) }
             .task(id: app.revision) {
                 wallet = (try? await app.repository.wallet()) ?? .empty
                 movements = (try? await app.repository.movements()) ?? []
@@ -139,17 +150,21 @@ struct MovementRow: View {
                 .background(tint.opacity(0.12), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(movement.label)
-                    .font(.body(15, .semibold)).foregroundStyle(Nexis.ink)
+                    .font(.body(15, .semibold)).foregroundStyle(Nexis.ink).lineLimit(1)
                 Text([app.day(movement.when), app.paymentLabel(movement.state)]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.body(13, relativeTo: .footnote)).foregroundStyle(Nexis.muted)
+                    .lineLimit(1).truncationMode(.tail)
             }
-            Spacer()
+            .layoutPriority(1)
+            Spacer(minLength: 6)
             Text(app.amountsHidden ? "•••" : (movement.amount.minorUnits > 0 ? "+" : "")
                  + app.money(movement.amount))
                 .font(.title(14, .semibold, relativeTo: .subheadline))
-                .foregroundStyle(movement.amount.minorUnits > 0 ? Nexis.ok : Nexis.ink)
+                // Les « + » en vert, les « − » en rouge (choix de Ben du 2026-12-25).
+                .foregroundStyle(movement.amount.minorUnits > 0 ? Nexis.ok : movement.amount.minorUnits < 0 ? Nexis.danger : Nexis.ink)
                 .monospacedDigit()
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
     }
@@ -230,9 +245,7 @@ struct ProfileView: View {
                 if profile != nil && app.has(.organizations) {
                     orgSection
                 }
-                Section {
-                    row("info.circle", app.t("aboutRow"), app.t("aboutRowSub"), .about)
-                }
+                // À propos est dans la roue, sous Aide et informations (style Winix).
                 // Langue, notifications, appareils et sécurité sont dans les
                 // réglages (la roue en haut). Aide et litiges tout en bas :
                 // le casque du haut y mène déjà.
@@ -241,12 +254,7 @@ struct ProfileView: View {
                         row("questionmark.bubble", app.t("helpDisputes"), app.t("helpDisputesSub"), .help)
                     }
                 }
-                Section {
-                    Button(role: .destructive) { app.signOut() } label: {
-                        Text(app.t("signOut")).font(.body(16, .semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
+                // Se déconnecter est dans la roue, sous Session (style Winix).
             }
             .scrollContentBackground(.hidden)
             .background(Nexis.bg)

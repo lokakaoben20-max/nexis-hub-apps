@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddBusiness
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.HeadsetMic
+import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Work
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.AddBusiness
@@ -64,6 +74,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Visibility
@@ -119,6 +130,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nexishub.app.AppModel
 import com.nexishub.app.ui.NexisChoix
+import com.nexishub.app.ui.SectionHeader
 import com.nexishub.app.ui.NexisRowIcon
 import com.nexishub.app.ui.Illustration
 import com.nexishub.app.ui.IllustrationImage
@@ -613,15 +625,9 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             if (app.has(AppFeature.MONEY)) {
-                item { WalletCard(wallet) }
-                item {
-                    Row(Modifier.fillMaxWidth()) {
-                        QuickAction(Bulle.SERVICES, app.t("actionServices"), onPick)
-                        QuickAction(Bulle.RETRAIT, app.t("actionWithdraw")) { onComingSoon(app.t("actionWithdraw")) }
-                        QuickAction(Bulle.HISTORIQUE, app.t("actionHistory")) { onTab(2) }
-                        QuickAction(Bulle.PLUS_ACTIONS, app.t("actionMore")) { onComingSoon(app.t("actionMore")) }
-                    }
-                }
+                // Retirer est sur la carte du solde, comme Winix : plus de
+                // rangée d'actions rapides en double.
+                item { WalletCard(wallet) { onComingSoon(app.t("actionWithdraw")) } }
             }
             // Les services en pastilles de couleur, les plus récents d'abord :
             // un toucher ouvre la demande (modèles de Ben du 2026-12-25).
@@ -644,7 +650,7 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
                 // Les deux dernières prestations, pendant la première lecture.
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(app.t("lastServices"), style = title(18, color = p.ink))
+                        SectionHeader(app.t("lastServices"))
                         MissionRowsPlaceholder(shown, Modifier.nexisCard(p))
                     }
                 }
@@ -668,7 +674,7 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
             } else {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(app.t("lastServices"), style = title(18, color = p.ink))
+                        SectionHeader(app.t("lastServices")) { onTab(1) }
                         OngoingDoneSwitch(showDone) { showDone = it }
                         if (list.isEmpty() && outgoing == null) {
                             EmptyMissions(190.dp)
@@ -690,17 +696,17 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
     }
 }
 
-/** Les missions dans leur carte, la demande qui part en tête. */
+/** Les missions, une carte chacune comme Winix, la demande qui part en tête. */
 @Composable
 private fun MissionList(missions: List<Mission>, p: NexisPalette, outgoing: OutgoingRequest?, highlighted: Int? = null) {
-    Column(Modifier.nexisCard(p).animateContentSize()) {
+    Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (outgoing != null) {
-            OutgoingRow(outgoing)
-            if (missions.isNotEmpty()) HorizontalDivider(Modifier.padding(start = 74.dp), color = p.line)
+            Box(Modifier.fillMaxWidth().nexisCard(p)) { OutgoingRow(outgoing) }
         }
-        missions.forEachIndexed { index, mission ->
-            key(mission.id) { MissionEntry(mission, highlighted = mission.id == highlighted) }
-            if (index < missions.lastIndex) HorizontalDivider(Modifier.padding(start = 74.dp), color = p.line)
+        missions.forEach { mission ->
+            key(mission.id) {
+                Box(Modifier.fillMaxWidth().nexisCard(p)) { MissionEntry(mission, highlighted = mission.id == highlighted) }
+            }
         }
     }
 }
@@ -729,12 +735,9 @@ fun androidx.compose.foundation.layout.RowScope.QuickAction(bulle: Bulle, label:
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (org) {
-            // Espace entreprise : carré marine en relief, icône blanche.
+            // Espace entreprise : carré marine plat, icône blanche (style Winix).
             Box(
                 Modifier.size(54.dp).bulleGelee(t)
-                    .drawBehind {
-                        drawRoundRect(Color.Black, topLeft = Offset(0f, 3.dp.toPx()), cornerRadius = CornerRadius(18.dp.toPx()))
-                    }
                     .clip(shape).background(Nexis.orgGradient, shape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -779,16 +782,17 @@ fun androidx.compose.foundation.layout.RowScope.QuickAction(icon: ImageVector, l
  * de l'argent bloqué pour les missions en cours. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null) {
+fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null, onWithdraw: (() -> Unit)? = null) {
     val app = LocalApp.current
     val p = LocalPalette.current
     var explaining by remember { mutableStateOf(false) }
     fun shown(money: Money?) = if (app.amountsHidden) "••••" else app.money(money ?: Money(0, app.walletCurrency))
-    val shape = RoundedCornerShape(28.dp)
+    // Le solde sur une carte au bleu Nexis, marine dans l'espace entreprise
+    // (maquette « Nexis en bleu », choix de Ben du 2026-12-25).
     Column(
-        Modifier.fillMaxWidth().shadow(18.dp, shape, spotColor = if (org) Nexis.navy else Nexis.brand)
-            .background(if (org) Nexis.orgGradient else Nexis.brandGradient, shape).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (org) Nexis.orgGradient else Nexis.brandGradient).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(caption ?: app.t("available"), style = body(14, FontWeight.Medium, Color.White.copy(alpha = 0.85f)), modifier = Modifier.weight(1f))
@@ -801,19 +805,39 @@ fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null) {
                 )
             }
         }
-        Text(shown(wallet.available[app.walletCurrency]), style = title(32, color = Color.White), maxLines = 1)
+        Text(shown(wallet.available[app.walletCurrency]), style = title(30, color = Color.White), maxLines = 1)
         val secured = wallet.secured[app.walletCurrency]
-        if (secured != null && !secured.isZero) {
-            Row(
-                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
-                    .clickable(onClickLabel = app.t("heldWhy")) { explaining = true }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Text(app.t("heldForMissions", "amount" to shown(secured)), style = body(13, FontWeight.Medium, Color.White))
-                Icon(Icons.Rounded.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        val hasSecured = secured != null && !secured.isZero
+        if (hasSecured || onWithdraw != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val tile = RoundedCornerShape(12.dp)
+                if (hasSecured) {
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 44.dp).clip(tile)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable(onClickLabel = app.t("heldWhy")) { explaining = true }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    ) {
+                        val gold = Color.White
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = gold, modifier = Modifier.size(16.dp))
+                        Text(app.t("heldShort", "amount" to shown(secured)), style = body(13, FontWeight.Bold, gold), maxLines = 1)
+                    }
+                }
+                if (onWithdraw != null) {
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 44.dp).clip(tile)
+                            .background(Color.White)
+                            .clickable(role = Role.Button, onClick = onWithdraw),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    ) {
+                        val ink = if (org) Nexis.navy else Nexis.brand
+                        Icon(Icons.Rounded.Upload, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
+                        Text(app.t("actionWithdraw"), style = body(13, FontWeight.Bold, ink), maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -836,6 +860,7 @@ fun WalletCard(wallet: Wallet, org: Boolean = false, caption: String? = null) {
 @Composable
 private fun CurrencySwitch(selected: Currency, onSelect: (Currency) -> Unit) {
     val reduceMotion = rememberReduceMotion()
+    val pillFill = Color.White
     val bounds = remember { mutableStateMapOf<Currency, Pair<Float, Float>>() }
     val x = remember { Animatable(0f) }
     val width = remember { Animatable(0f) }
@@ -852,15 +877,15 @@ private fun CurrencySwitch(selected: Currency, onSelect: (Currency) -> Unit) {
         }
     }
     Row(
-        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).drawBehind {
+        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).padding(3.dp).drawBehind {
             if (width.value > 0f) {
-                drawRoundRect(Color.White, Offset(x.value, 0f), Size(width.value, size.height), CornerRadius(size.height / 2))
+                drawRoundRect(pillFill, Offset(x.value, 0f), Size(width.value, size.height), CornerRadius(size.height / 2))
             }
         },
     ) {
         for ((currency, label) in listOf(Currency.CDF to "FC", Currency.USD to "USD")) {
             val isOn = selected == currency
-            val ink by animateColorAsState(if (isOn) Nexis.brand else Color.White, label = "devise")
+            val ink by animateColorAsState(if (isOn) Nexis.brand else Color.White.copy(alpha = 0.8f), label = "devise")
             Text(
                 label,
                 style = body(13, FontWeight.SemiBold, ink),
@@ -879,7 +904,7 @@ private fun CurrencySwitch(selected: Currency, onSelect: (Currency) -> Unit) {
  * marque comme lue sur le serveur ; la suite se charge en descendant. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPage) -> Unit, onDismiss: () -> Unit) {
+internal fun NotificationsSheet(page: NotificationPage, onChange: (NotificationPage) -> Unit, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -1067,22 +1092,29 @@ private fun EmptyMissions(height: androidx.compose.ui.unit.Dp) {
 
 // Portefeuille
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WalletTab() {
     val app = LocalApp.current
     val p = LocalPalette.current
     var wallet by remember { mutableStateOf(Wallet.EMPTY) }
     var movements by remember { mutableStateOf(emptyList<Movement>()) }
+    var withdrawSoon by remember { mutableStateOf(false) }
     LaunchedEffect(app.revision) {
         wallet = app.repository.wallet()
         movements = app.repository.movements()
+    }
+    if (withdrawSoon) {
+        ModalBottomSheet(onDismissRequest = { withdrawSoon = false }, containerColor = p.surface) {
+            ComingSoonContent(app.t("actionWithdraw")) { withdrawSoon = false }
+        }
     }
     TabScaffold(app.t("navWallet")) { padding ->
         LazyColumn(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = padding.calculateTopPadding(), bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item { WalletCard(wallet) }
+            item { WalletCard(wallet) { withdrawSoon = true } }
             item { Text(app.t("recentMovements"), style = title(18, color = p.ink), modifier = Modifier.padding(top = 6.dp)) }
             item {
                 if (movements.isEmpty()) {
@@ -1127,7 +1159,8 @@ fun MovementRow(movement: Movement, app: AppModel, p: NexisPalette) {
         val positive = movement.amount.minorUnits > 0
         Text(
             if (app.amountsHidden) "•••" else (if (positive) "+" else "") + app.money(movement.amount),
-            style = title(14, color = if (positive) Nexis.ok else p.ink),
+            // Les « + » en vert, les « − » en rouge (choix de Ben du 2026-12-25).
+            style = title(14, color = if (positive) Nexis.ok else if (movement.amount.minorUnits < 0) Nexis.danger else p.ink),
         )
     }
 }
@@ -1175,11 +1208,11 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
             // L'aide et les réglages en haut, sur le modèle choisi par Ben (2026-12-23).
             if (app.has(AppFeature.HELP)) {
                 IconButton(onClick = { flow.push(MissionRoute.Help) }, modifier = Modifier.semantics { contentDescription = app.t("help") }) {
-                    Icon(Icons.Rounded.HeadsetMic, contentDescription = null, tint = p.ink)
+                    Icon(Icons.Outlined.HeadsetMic, contentDescription = null, tint = p.ink)
                 }
             }
             IconButton(onClick = { app.settingsOpen = true }, modifier = Modifier.semantics { contentDescription = app.t("settingsTitle") }) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, tint = p.ink)
+                Icon(Icons.Outlined.Settings, contentDescription = null, tint = p.ink)
             }
         },
     ) { padding ->
@@ -1204,13 +1237,13 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                 }
             }
             if (profile?.providerStatus == ProviderStatus.PENDING) {
-                item { InfoNote(app.t("providerPendingHint"), icon = Icons.Rounded.HourglassTop) }
+                item { InfoNote(app.t("providerPendingHint"), icon = Icons.Outlined.HourglassTop) }
             }
             if (team) {
                 // Admins NexisHub seulement : la console d'équipe et ses confirmations.
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("teamSpace"), app.t("teamSpaceSub"), icon = Icons.Rounded.AdminPanelSettings) { flow.push(MissionRoute.Team) },
+                        SettingsRow(app.t("teamSpace"), app.t("teamSpaceSub"), icon = Icons.Outlined.AdminPanelSettings) { flow.push(MissionRoute.Team) },
                     ))
                 }
             }
@@ -1219,14 +1252,14 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
             } else if (profile != null && profile?.providerStatus == null) {
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("becomeProvider"), app.t("becomeProviderSub"), icon = Icons.Rounded.Work) { flow.push(MissionRoute.BecomeProvider) },
+                        SettingsRow(app.t("becomeProvider"), app.t("becomeProviderSub"), icon = Icons.Outlined.Work) { flow.push(MissionRoute.BecomeProvider) },
                     ))
                 }
             } else if (profile != null) {
                 // Preuves de réalisations : vues seulement par l'équipe.
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("myWorks"), app.t(if (worksAsked) "worksAskedShort" else "myWorksSub"), icon = Icons.Rounded.PhotoLibrary) {
+                        SettingsRow(app.t("myWorks"), app.t(if (worksAsked) "worksAskedShort" else "myWorksSub"), icon = Icons.Outlined.PhotoLibrary) {
                             flow.push(MissionRoute.Works)
                         },
                     ))
@@ -1237,35 +1270,27 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                     // Une demande en cours, l'espace à changer, et la création d'un nouvel espace.
                     SettingsGroup(p, buildList {
                         orgs.filter { !it.isOpen }.forEach { org ->
-                            add(SettingsRow(org.shortName, app.t(if (org.status == OrgStatus.CORRECTION) "orgFixTitle" else "orgTimeReview"), icon = Icons.Rounded.Business) {
+                            add(SettingsRow(org.shortName, app.t(if (org.status == OrgStatus.CORRECTION) "orgFixTitle" else "orgTimeReview"), icon = Icons.Outlined.Business) {
                                 flow.push(MissionRoute.OrgStatus(org.id))
                             })
                         }
                         // « Changer d'espace » faisait doublon avec la carte « Changer de profil ».
-                        add(SettingsRow(app.t("orgCreateRow"), app.t("orgCreateRowSub"), icon = Icons.Rounded.AddBusiness) { flow.push(MissionRoute.OrgCreate) })
+                        add(SettingsRow(app.t("orgCreateRow"), app.t("orgCreateRowSub"), icon = Icons.Outlined.AddBusiness) { flow.push(MissionRoute.OrgCreate) })
                     })
                 }
             }
-            item {
-                SettingsGroup(p, listOf(
-                    SettingsRow(app.t("aboutRow"), app.t("aboutRowSub"), icon = Icons.Rounded.Info) { flow.push(MissionRoute.About) },
-                ))
-            }
+            // À propos est dans la roue, sous Aide et informations (style Winix).
             if (app.has(AppFeature.HELP)) {
                 // Langue, notifications, appareils et sécurité sont dans les
                 // réglages (la roue en haut). Aide et litiges tout en bas :
                 // le casque du haut y mène déjà.
                 item {
                     SettingsGroup(p, listOf(
-                        SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub"), icon = Icons.AutoMirrored.Rounded.Help) { flow.push(MissionRoute.Help) },
+                        SettingsRow(app.t("helpDisputes"), app.t("helpDisputesSub"), icon = Icons.AutoMirrored.Outlined.HelpOutline) { flow.push(MissionRoute.Help) },
                     ))
                 }
             }
-            item {
-                TextButton(onClick = { app.signOut() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(app.t("signOut"), style = body(16, FontWeight.SemiBold, Nexis.danger))
-                }
-            }
+            // Se déconnecter est dans la roue, sous Session (style Winix).
         }
     }
 }

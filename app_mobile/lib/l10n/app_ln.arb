@@ -270,6 +270,7 @@
     }
   },
   "heldForMissions": "{amount} ebombami mpo na misala na yo ezali kokende",
+  "heldShort": "{amount} ebombami",
   "@heldForMissions": {
     "placeholders": {
       "amount": {
@@ -956,6 +957,7 @@
   "serviceResume": "Kozongela sikoyo",
   "serviceResumeSub": "Basenga ekoya noki",
   "serviceInSettings": "Kobongola na ba réglages",
+  "servicePauseRow": "Kopema mwa moke",
   "servicePausedUntil": "Pause · {time}",
   "@servicePausedUntil": {
     "placeholders": {
@@ -966,6 +968,10 @@
   },
   "receiveRequests": "Kozwa basenga",
   "settingsTitle": "Ba réglages",
+  "settingsDisplay": "Komonana",
+  "settingsSecurity": "Bobateli",
+  "settingsHelpInfo": "Bansango",
+  "settingsSession": "Kokɔta",
   "profileVerified": "Endimami",
   "profileStatWallet": "Ezali",
   "profileStatHeld": "{amount} ebatelami sikoyo",
