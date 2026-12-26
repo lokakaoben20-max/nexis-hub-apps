@@ -95,14 +95,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import com.nexishub.app.ui.ScrollEdgeLine
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import android.os.SystemClock
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.input.pointer.pointerInput
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.DisposableEffect
@@ -165,6 +162,7 @@ import com.nexishub.app.Capture
 import com.nexishub.app.LocalApp
 import com.nexishub.app.data.Currency
 import com.nexishub.app.data.DemoRepository
+import com.nexishub.app.data.DiagnosticChoice
 import com.nexishub.app.data.OrgStatus
 import com.nexishub.app.data.Organization
 import com.nexishub.app.data.DrcPhone
@@ -188,6 +186,8 @@ import com.nexishub.app.ui.bulleGelee
 import com.nexishub.app.ui.bulleReflet
 import com.nexishub.app.ui.rememberGeste
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
 import com.nexishub.app.ui.LocalPalette
 import com.nexishub.app.ui.Nexis
 import com.nexishub.app.ui.NexisPalette
@@ -200,7 +200,7 @@ import com.nexishub.app.ui.title
 import java.time.LocalTime
 
 /** Les quatre onglets dans la barre de navigation Material 3 et
- * « Demander un service », l'action principale, en bouton flottant. */
+ * « Demander un service », l'action principale, en grand bouton au-dessus. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Shell(start: Capture?) {
@@ -285,53 +285,37 @@ fun Shell(start: Capture?) {
     // branchées, l'accueil ouvre seulement le catalogue.
     val showFab = tab <= 1 && !app.providerSpace && app.orgSpaceId == null && app.has(AppFeature.REQUESTS) &&
         !(tab == 0 && app.firstRequestCardShown)
-    // Une demande laissée en route se reprend du même bouton, ouvert.
+    // Une demande laissée en route se reprend du même bouton.
     val kept = app.keptRequest
-    // « Demander un service » reste un « + » compact. Il s'ouvre quelques
-    // secondes pour se présenter : de temps en temps quand la personne a déjà
-    // des missions (sinon la carte de l'accueil porte déjà ce bouton), et dès
-    // qu'elle tape plusieurs fois dans le vide, comme si elle cherchait quoi faire.
-    var hasMissions by rememberSaveable { mutableStateOf(false) }
-    var fabOpen by remember { mutableStateOf(false) }
-    var hintsShown by rememberSaveable { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
-    var hintJob by remember { mutableStateOf<Job?>(null) }
-    val confusedTaps = remember { ConfusedTapDetector() }
-    fun openFabFor(durationMs: Long) {
-        hintJob?.cancel()
-        hintJob = scope.launch {
-            fabOpen = true
-            try { delay(durationMs) } finally { fabOpen = false }
-        }
-    }
-    // « Demander un service » en bas à droite (choix de Ben du 2026-12-25,
-    // maquette « Bouton en bas à droite NexisHub ») : à chaque arrivée sur
-    // l'Accueil ou Missions, il s'allonge 3 secondes, puis encore trois fois
-    // toutes les 90 secondes ; il se replie dès qu'on fait défiler.
-    LaunchedEffect(showFab, tab) {
-        if (!showFab) return@LaunchedEffect
-        delay(FAB_FIRST_HINT_MS)
-        repeat(FAB_MAX_HINTS) { round ->
-            if (round > 0) delay(FAB_HINT_EVERY_MS)
-            if (!app.serviceFanOpen) openFabFor(FAB_HINT_SHOWN_MS)
-            delay(FAB_HINT_SHOWN_MS)
-        }
-    }
-    val foldOnScroll = remember {
+    // Le grand bouton se range quand on descend dans la page et revient dès
+    // qu'on remonte (choix de Ben du 2026-12-26) ; tant qu'il est là, la page
+    // s'arrête au-dessus de lui : rien ne reste caché dessous.
+    var tucked by remember { mutableStateOf(false) }
+    LaunchedEffect(tab) { tucked = false }
+    val scrollWatch = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(
                 available: androidx.compose.ui.geometry.Offset,
                 source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
             ): androidx.compose.ui.geometry.Offset {
-                if (available.y != 0f && fabOpen) {
-                    hintJob?.cancel()
-                    fabOpen = false
-                }
+                if (available.y < -1f) tucked = true
+                if (available.y > 1f) tucked = false
                 if (available.y != 0f && app.serviceFanOpen) app.serviceFanOpen = false
                 return androidx.compose.ui.geometry.Offset.Zero
             }
         }
     }
+    val reduceMotion = com.nexishub.app.ui.rememberReduceMotion()
+    val buttonShown = showFab && (!tucked || app.serviceFanOpen)
+    val hide by androidx.compose.animation.core.animateFloatAsState(
+        if (buttonShown) 0f else 1f,
+        if (reduceMotion) tween(0) else tween(220), label = "demande-rangee",
+    )
+    val buttonRoom by androidx.compose.animation.core.animateDpAsState(
+        if (buttonShown) REQUEST_FACE + REQUEST_RIM + REQUEST_GAP * 2 else 0.dp,
+        if (reduceMotion) tween(0) else tween(220), label = "demande-place",
+    )
+    var barHeight by remember { mutableStateOf(0.dp) }
 
     // Barre Nexis (choix de Ben du 2026-12-23) : icônes pleines ou au trait,
     // et une bulle de verre qui glisse d'un onglet à l'autre (ui/Onglets.kt).
@@ -351,7 +335,7 @@ fun Shell(start: Capture?) {
                     // La barre prend la couleur du profil ouvert : bleu client,
                     // le même bleu pour le prestataire, marine entreprise.
                     NexisBarreOnglets(
-                        items.filter { shown(it.index) }, tab, tint = app.currentSpace.tint(),
+                        items.filter { shown(it.index) }, tab,
                         navy = app.orgSpaceId != null,
                         // Deux touchers sur le Profil : « Changer de profil », comme sur Facebook.
                         onDoubleTap = { if (it == 3 && app.profileSpaces.size > 1) app.switchingProfile = true },
@@ -359,15 +343,10 @@ fun Shell(start: Capture?) {
                     )
                 },
             ) { padding ->
+                barHeight = padding.calculateBottomPadding()
                 Box(
-                    Modifier.padding(bottom = padding.calculateBottomPadding())
-                        .nestedScroll(foldOnScroll)
-                        // Seules les touches qui ne tombent sur aucun bouton arrivent ici.
-                        .pointerInput(showFab) {
-                            detectTapGestures {
-                                if (showFab && confusedTaps.onTap(SystemClock.uptimeMillis())) openFabFor(FAB_CONFUSED_SHOWN_MS)
-                            }
-                        },
+                    Modifier.padding(bottom = barHeight + buttonRoom)
+                        .nestedScroll(scrollWatch),
                 ) {
                     val orgId = app.orgSpaceId
                     when {
@@ -378,10 +357,9 @@ fun Shell(start: Capture?) {
                         tab == 0 && app.providerSpace -> ProviderHomeTab(onTab = { tab = it })
                         tab == 0 -> HomeTab(
                             onPick = { app.pickService() }, onTab = { tab = it }, onComingSoon = { comingSoon = it },
-                            onMissions = { hasMissions = it },
                         )
                         tab == 1 && app.providerSpace -> ProviderMissionsTab()
-                        tab == 1 -> MissionsTab(onMissions = { hasMissions = it })
+                        tab == 1 -> MissionsTab()
                         tab == 2 -> WalletTab()
                         else -> ProfileTab(onComingSoon = { comingSoon = it })
                     }
@@ -392,21 +370,25 @@ fun Shell(start: Capture?) {
             if (showFab) {
                 val label = kept?.let { app.t("reqResumeKept", "service" to it.serviceName(app.language)) }
                     ?: app.t("requestService")
-                ServiceFanLayer(app, app.serviceFanOpen, onClose = { app.serviceFanOpen = false }) {
-                    RequestServiceFab(
-                        label = if (app.serviceFanOpen) app.t("close") else label,
-                        expanded = fabOpen || kept != null,
-                        fanOpen = app.serviceFanOpen,
-                        resuming = kept != null,
-                        onClick = {
-                            if (kept != null) app.pickService(RequestResumption.Kept(kept))
-                            else {
-                                hintJob?.cancel()
-                                fabOpen = false
-                                app.serviceFanOpen = !app.serviceFanOpen
-                            }
-                        },
-                    )
+                ServiceFanLayer(
+                    app, app.serviceFanOpen, onClose = { app.serviceFanOpen = false },
+                    bottom = barHeight + REQUEST_GAP,
+                ) {
+                    if (hide < 1f) {
+                        RequestServiceFab(
+                            label = if (app.serviceFanOpen) app.t("close") else label,
+                            fanOpen = app.serviceFanOpen,
+                            resuming = kept != null,
+                            onClick = {
+                                if (kept != null) app.pickService(RequestResumption.Kept(kept))
+                                else app.serviceFanOpen = !app.serviceFanOpen
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                alpha = 1f - hide
+                                translationY = hide * (REQUEST_FACE + REQUEST_GAP).toPx()
+                            },
+                        )
+                    }
                 }
             }
           }
@@ -455,30 +437,6 @@ fun Shell(start: Capture?) {
     }
 }
 
-/** Quand « Demander un service » s'ouvre pour se présenter : la première
- * fois quelques secondes après l'arrivée, puis toutes les 90 secondes, au
- * plus quatre fois par ouverture de l'app. */
-private const val FAB_FIRST_HINT_MS = 600L
-private const val FAB_HINT_SHOWN_MS = 3_000L
-private const val FAB_HINT_EVERY_MS = 90_000L
-private const val FAB_MAX_HINTS = 4
-private const val FAB_CONFUSED_SHOWN_MS = 4_000L
-
-/** Repère les touches « dans le vide » répétées : trois touches qui ne
- * tombent sur aucun bouton en moins de quatre secondes. */
-class ConfusedTapDetector(private val taps: Int = 3, private val windowMs: Long = 4_000L) {
-    private val recent = ArrayDeque<Long>()
-
-    /** Vrai quand cette touche complète une série ; la série repart alors de zéro. */
-    fun onTap(nowMs: Long): Boolean {
-        recent.addLast(nowMs)
-        while (recent.isNotEmpty() && nowMs - recent.first() > windowMs) recent.removeFirst()
-        if (recent.size < taps) return false
-        recent.clear()
-        return true
-    }
-}
-
 /** Captures de la CI : une demande de plomberie prête à partir. */
 private suspend fun captureDraft(app: AppModel): ServiceRequestDraft? {
     val item = attempt { app.repository.serviceCatalog() }?.firstOrNull { it.specialties.isNotEmpty() } ?: return null
@@ -506,7 +464,10 @@ fun TabScaffold(
     val org = LocalOrgSpace.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     if (flat) {
+        // Suit le défilement du contenu, pour le trait sous la barre.
+        val edge = TopAppBarDefaults.pinnedScrollBehavior()
         Scaffold(
+            modifier = Modifier.nestedScroll(edge.nestedScrollConnection),
             containerColor = p.bg,
             topBar = {
                 // Espace entreprise : la barre prend le marine du portefeuille,
@@ -528,7 +489,7 @@ fun TabScaffold(
                         )
                         actions()
                     }
-                    if (!org) HorizontalDivider(thickness = 0.5.dp, color = p.line)
+                    if (!org) ScrollEdgeLine(edge.state.overlappedFraction > 0.01f)
                 }
             },
             contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
@@ -542,12 +503,18 @@ fun TabScaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = p.bg,
         topBar = {
-            LargeTopAppBar(
-                title = { Text(heading, maxLines = 1) },
-                actions = { actions() },
-                colors = TopAppBarDefaults.largeTopAppBarColors(containerColor = p.bg, scrolledContainerColor = p.surface),
-                scrollBehavior = scroll,
-            )
+            Column {
+                LargeTopAppBar(
+                    title = { Text(heading, maxLines = 1) },
+                    actions = { actions() },
+                    colors = TopAppBarDefaults.largeTopAppBarColors(containerColor = p.bg, scrolledContainerColor = p.surface),
+                    scrollBehavior = scroll,
+                )
+                // Écran d'argent pendant la maintenance : la carte sous le titre.
+                if (showsMaintenanceCard()) {
+                    MaintenanceCard(Modifier.background(p.bg).padding(start = 18.dp, end = 18.dp, bottom = 8.dp))
+                }
+            }
         },
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         content = content,
@@ -557,7 +524,7 @@ fun TabScaffold(
 // Accueil
 
 @Composable
-private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (String) -> Unit, onMissions: (Boolean) -> Unit) {
+private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (String) -> Unit) {
     val app = LocalApp.current
     val p = LocalPalette.current
     var profile by remember { mutableStateOf<Profile?>(null) }
@@ -571,7 +538,6 @@ private fun HomeTab(onPick: () -> Unit, onTab: (Int) -> Unit, onComingSoon: (Str
         profile = attempt { app.repository.profile() } ?: profile
         if (app.has(AppFeature.MONEY)) wallet = attempt { app.repository.wallet() } ?: wallet
         if (app.has(AppFeature.REQUESTS)) missions = attempt { app.repository.missions() } ?: missions
-        onMissions(missions.isNotEmpty())
         // Hors ligne : la cloche garde ce qu'elle montrait.
         if (app.has(AppFeature.BELL)) notifications = attempt { app.repository.notifications() } ?: notifications
         loaded = true
@@ -1024,7 +990,7 @@ private fun NotificationRow(item: AppNotification, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MissionsTab(onMissions: (Boolean) -> Unit) {
+private fun MissionsTab() {
     val app = LocalApp.current
     val flow = LocalFlow.current
     val p = LocalPalette.current
@@ -1045,7 +1011,6 @@ private fun MissionsTab(onMissions: (Boolean) -> Unit) {
         seenDeliveries = app.deliveries
         missions = fresh
         loaded = true
-        onMissions(missions.isNotEmpty())
         // La demande arrivée prend la place de sa ligne « Envoi… ».
         if (arrived) {
             fresh.firstOrNull { it.id !in known && it.isActive }?.let { new ->
@@ -1095,6 +1060,12 @@ private fun EmptyMissions(height: androidx.compose.ui.unit.Dp) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WalletTab() {
+    MoneyScreen { WalletTabContent() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WalletTabContent() {
     val app = LocalApp.current
     val p = LocalPalette.current
     var wallet by remember { mutableStateOf(Wallet.EMPTY) }
@@ -1175,6 +1146,7 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
     var profile by remember { mutableStateOf<Profile?>(null) }
     var devicesCount by remember { mutableStateOf(1) }
     var worksAsked by remember { mutableStateOf(false) }
+    var diagnosticChoice by remember { mutableStateOf<DiagnosticChoice?>(null) }
     var orgs by remember { mutableStateOf(emptyList<Organization>()) }
     var team by remember { mutableStateOf(false) }
     val hasOrgs = orgs.any { it.isOpen }
@@ -1183,7 +1155,10 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
         if (app.has(AppFeature.ORGANIZATIONS)) orgs = attempt { app.repository.organizations() }.orEmpty()
         devicesCount = attempt { app.repository.devices() }?.size ?: 1
         team = attempt { app.repository.isTeamMember() } ?: team
-        if (app.has(AppFeature.PROVIDER)) worksAsked = attempt { app.repository.portfolioRequest() } != null
+        if (app.has(AppFeature.PROVIDER)) {
+            worksAsked = attempt { app.repository.portfolioRequest() } != null
+            diagnosticChoice = attempt { app.repository.diagnosticChoice() }
+        }
     }
     LaunchedEffect(app.orgCreateRequested) {
         if (!app.orgCreateRequested) return@LaunchedEffect
@@ -1261,6 +1236,10 @@ private fun ProfileTab(onComingSoon: (String) -> Unit) {
                     SettingsGroup(p, listOf(
                         SettingsRow(app.t("myWorks"), app.t(if (worksAsked) "worksAskedShort" else "myWorksSub"), icon = Icons.Outlined.PhotoLibrary) {
                             flow.push(MissionRoute.Works)
+                        },
+                        // Diagnostic offert ou payant : au choix du prestataire.
+                        SettingsRow(app.t("diagSetting"), app.diagnosticChoiceText(diagnosticChoice)) {
+                            flow.push(MissionRoute.DiagnosticSetting)
                         },
                     ))
                 }

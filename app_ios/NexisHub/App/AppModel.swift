@@ -48,6 +48,36 @@ final class AppModel {
     var finishingProtection = false
     private var leftAt: Date?
 
+    /// NexisHub en maintenance : l'écran « Maintenance en cours » couvre
+    /// l'app. Un écran d'argent ouvert reste à sa place avec un simple
+    /// bandeau, sans illustration. Jamais pour un admin : il doit pouvoir
+    /// confirmer la réouverture sur ce téléphone.
+    var maintenance = false
+    /// Écrans d'argent ouverts (portefeuille, devis, paiement, litige,
+    /// retrait) : voir `moneyScreen()`.
+    private(set) var moneyScreens = 0
+
+    var maintenanceCovers: Bool { maintenance && moneyScreens == 0 }
+
+    func moneyScreenAppeared() { moneyScreens += 1 }
+    func moneyScreenGone() { moneyScreens = max(0, moneyScreens - 1) }
+
+    private var checkingService = false
+
+    /// Relit l'état du service. Sans réponse (réseau absent), rien ne change.
+    /// Un refus « maintenance » arrivé pendant la lecture ne la relance pas.
+    func checkService() async {
+        guard !checkingService else { return }
+        checkingService = true
+        defer { checkingService = false }
+        guard let under = try? await repository.serviceInMaintenance() else { return }
+        if under, signedIn, await repository.isTeamMember() {
+            maintenance = false
+        } else {
+            maintenance = under
+        }
+    }
+
     /// Écran ouvert d'emblée pour les captures de la CI (versions de
     /// débogage seulement) : welcome, phone, signup, home, missions,
     /// wallet, profile, services, et les écrans de mission (tracking,
@@ -63,9 +93,11 @@ final class AppModel {
     var switchingProfile = false
     /// Ce qui a été touché pour l'ouvrir : la fenêtre sort de là (zoom d'iOS).
     var profileSwitchSource = ""
-    /// Augmente quand on fait défiler l'Accueil ou Missions : « Demander un
-    /// service » se replie alors en « + ».
+    /// Augmente quand on fait défiler l'Accueil ou Missions : l'éventail des
+    /// services se referme alors.
     var contentScrolls = 0
+    /// « Demander un service » rangé pendant qu'on descend dans la page.
+    var requestButtonTucked = false
     /// L'éventail des services autour du « × » (choix de Ben du 2026-12-25).
     var serviceFanOpen = false
     /// La carte « De quoi avez-vous besoin ? » est à l'écran : le bouton du bas se cache.
