@@ -58,6 +58,11 @@ final class ServerRepository: NexisRepository {
         cgu = (terms.version, terms.effectiveAt)
     }
 
+    func serviceInMaintenance() async throws -> Bool {
+        let config: ConfigBody = try await api.get("/config")
+        return config.maintenance ?? false
+    }
+
     func restoreSession() async -> Bool {
         guard api.session != nil else { return false }
         do {
@@ -299,7 +304,9 @@ final class ServerRepository: NexisRepository {
     func providerHome() async throws -> ProviderHome { throw notYet() }
     func setInService(_ value: Bool) async throws { throw notYet() }
     func providerRequest(missionId: Int) async throws -> ProviderRequest { throw notYet() }
-    func sendQuote(missionId: Int, price: Money, slot: Date) async throws { throw notYet() }
+    func previewQuote(missionId: Int, draft: QuoteDraft) async throws -> QuotePreview { throw notYet() }
+    func sendQuote(missionId: Int, draft: QuoteDraft) async throws { throw notYet() }
+    func reviseQuote(missionId: Int, draft: QuoteDraft) async throws { throw notYet() }
     func providerJob(missionId: Int) async throws -> ProviderJob { throw notYet() }
     func setSharing(missionId: Int, _ value: Bool) async throws -> ProviderJob { throw notYet() }
     func leaveForJob(missionId: Int) async throws -> ProviderJob { throw notYet() }
@@ -362,6 +369,7 @@ final class ServerRepository: NexisRepository {
 
 private struct ConfigBody: Decodable {
     let channels: [String]
+    let maintenance: Bool?
 }
 
 private struct CatalogBody: Decodable {
@@ -660,6 +668,34 @@ private struct ConfirmationsBody: Decodable {
             }
         }
 
+        struct Rate: Decodable {
+            let newRate: String?
+            let currentRate: String?
+            let reason: String?
+
+            enum CodingKeys: String, CodingKey {
+                case reason
+                case newRate = "new_rate"
+                case currentRate = "current_rate"
+            }
+        }
+
+        struct HeldDiagnostic: Decodable {
+            let missionId: Int
+            let decision: String?
+            let clientName: String?
+            let providerName: String?
+            let amount: String?
+            let currency: String?
+
+            enum CodingKeys: String, CodingKey {
+                case decision, amount, currency
+                case missionId = "mission_id"
+                case clientName = "client_name"
+                case providerName = "provider_name"
+            }
+        }
+
         let unavailable: String?
         let payout: Payout?
         let dispute: Dispute?
@@ -667,9 +703,11 @@ private struct ConfirmationsBody: Decodable {
         let reason: String?
         let decision: String?
         let `switch`: String?
+        let rate: Rate?
+        let diagnostic: HeldDiagnostic?
 
         enum CodingKeys: String, CodingKey {
-            case unavailable, payout, dispute, intent, reason, decision
+            case unavailable, payout, dispute, intent, reason, decision, rate, diagnostic
             case `switch`
         }
 
@@ -699,6 +737,18 @@ private struct ConfirmationsBody: Decodable {
                 // Un interrupteur inconnu de cette version : rien à confirmer à l'aveugle.
                 guard let name = self.switch.flatMap(SwitchName.init(rawValue:)) else { return .unavailable }
                 return .switchOpen(name, reason: reason ?? "")
+            case "rate_set":
+                // Un taux illisible ne se confirme pas à l'aveugle.
+                guard let rate, let new = DollarRate(server: rate.newRate) else { return .unavailable }
+                let current = DollarRate(server: rate.currentRate)
+                guard rate.currentRate == nil || current != nil else { return .unavailable }
+                return .rate(new: new, current: current, reason: rate.reason ?? "")
+            case "diagnostic_held_decide":
+                guard let held = diagnostic, let amount = serverMoney(held.amount, held.currency),
+                      held.decision == "refund" || held.decision == "release" else { return .unavailable }
+                return .heldDiagnostic(refund: held.decision == "refund", missionId: held.missionId,
+                                       client: held.clientName ?? "", provider: held.providerName ?? "",
+                                       amount: amount)
             default:
                 return .unavailable
             }
